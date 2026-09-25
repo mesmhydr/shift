@@ -1,349 +1,853 @@
 'use client';
-import Image from "next/image";
-import ExcelJS from "exceljs";
-import { todayStr, londonNow } from "@/lib/date";
-import { saveAs } from "file-saver";
-import { useEffect, useMemo, useState } from 'react';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
+import { todayStr } from '@/lib/date';
 import { api } from '@/lib/shiftops-client';
-import { fx, getHaptics, setHaptics, getSounds, setSounds, ensureNotifPermission } from '@/lib/shiftops-fx';
+import { fx, getHaptics, setHaptics, getSounds, setSounds } from '@/lib/shiftops-fx';
 import {
-  LayoutDashboard, CalendarDays, History, Settings as SettingsIcon,
-  Coffee, UtensilsCrossed, Check, X, Clock, ChevronRight, Plus, Trash2, Pencil, LogOut, ArrowLeft, ChevronLeft,
-  Bell, Vibrate, Volume2, Eraser,
+  CalendarDays,
+  History as HistoryIcon,
+  Settings as SettingsIcon,
+  Check,
+  ChevronRight,
+  ChevronLeft,
+  Plus,
+  Trash2,
+  AlertCircle,
+  Search,
+  RotateCcw,
+  LogOut,
+  Building2,
+  FileSpreadsheet,
+  Clock,
+  Calendar,
 } from 'lucide-react';
 
-const C = {
-  bg: '#F5F5F7',
-  card: '#FFFFFF',
-  text: '#1D1D1F',
-  muted: '#8E8E93',
-  sep: 'rgba(0,0,0,0.06)',
-  blue: '#007AFF',
-  green: '#34C759',
-  orange: '#FF9500',
-  red: '#FF3B30',
-  grey: '#C7C7CC',
-};
-
-// ------------------------ Helpers ------------------------
-const fmtTime = (d) => {
+// ============================================================================
+// FORMATTERS & FAST CLOCK
+// ============================================================================
+function fmtTime(d) {
   if (!d) return '';
   const t = new Date(d);
   return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-};
-const fmtDateFull = (d) => new Date(d).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-const useNow = (offset = 0) => {
-  const [n, setN] = useState(Date.now() - offset);
+}
+
+function fmtDateHeading(d) {
+  const t = new Date(d);
+  return t.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+}
+
+function fmtDuration(totalSec) {
+  if (!totalSec || totalSec <= 0) return '0m';
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function fmtDurationShort(totalSec) {
+  if (!totalSec || totalSec <= 0) return '0m';
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+function useFastClock(serverOffset = 0) {
+  const [now, setNow] = useState(Date.now() - serverOffset);
   useEffect(() => {
-    setN(Date.now() - offset);
-    const i = setInterval(() => setN(Date.now() - offset), 1000);
-    return () => clearInterval(i);
-  }, [offset]);
-  return n;
-};
-const elapsed = (start, now) => {
-  const ms = now - new Date(start).getTime();
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(s / 60);
-  const sec = s % 60;
-  return `${m}:${String(sec).padStart(2, '0')}`;
-};
-
-// ------------------------ UI Bits ------------------------
-function LargeTitle({ title, right }) {
-  return (
-    <div className="px-5 pt-4 pb-3 flex items-end justify-between">
-      <h1 className="text-[34px] font-bold tracking-tight text-[#1D1D1F]">{title}</h1>
-      {right}
-    </div>
-  );
+    setNow(Date.now() - serverOffset);
+    const id = setInterval(() => setNow(Date.now() - serverOffset), 1000);
+    return () => clearInterval(id);
+  }, [serverOffset]);
+  return now;
 }
 
-function StatCard({ label, value, color = C.blue }) {
-  return (
-    <div className="bg-white rounded-2xl p-4 flex-1 min-w-[110px]" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-      <div className="text-[13px] text-[#8E8E93] font-medium">{label}</div>
-      <div className="text-[28px] font-bold mt-1" style={{ color }}>{value}</div>
-    </div>
-  );
+function elapsedSec(startAt, now) {
+  if (!startAt) return '0m 00s';
+  const diffMs = now - new Date(startAt).getTime();
+  const total = Math.max(0, Math.floor(diffMs / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
-function Section({ header, children }) {
-  return (
-    <div className="mt-6">
-      {header && (
-        <div className="px-5 pb-2 text-[13px] uppercase tracking-wide text-[#8E8E93] font-medium">{header}</div>
-      )}
-      <div className="mx-4 bg-white rounded-2xl overflow-hidden" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-        {children}
-      </div>
-    </div>
-  );
-}
+// ============================================================================
+// APPLE RESTRAINED EMPLOYEE CARD
+// ============================================================================
+function EmployeeRow({
+  emp,
+  now,
+  onAction,
+  onOpenLesson,
+  onOpenEarlyLeave,
+  onOpenMore,
+}) {
+  const { state, currentSessionStart, currentExpectedDurationMin, totals } = emp;
 
-function Row({ children, onClick, className = '' }) {
-  return (
-    <div
-      onClick={onClick}
-      className={`px-4 py-3.5 flex items-center gap-3 ${onClick ? 'active:bg-black/5 cursor-pointer' : ''} ${className}`}
-      style={{ borderTop: '1px solid rgba(0,0,0,0.06)' }}
-    >
-      {children}
-    </div>
-  );
-}
+  // Status indicator
+  const renderStatus = () => {
+    switch (state) {
+      case 'NOT_LOGGED_IN':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#8E8E93]" />
+            <span className="text-[13px] font-medium text-[#8E8E93]">Not Logged In</span>
+          </div>
+        );
 
-function StatusPill({ status }) {
-  const map = {
-    'Working': { bg: 'rgba(52,199,89,0.12)', color: C.green },
-    'On Break': { bg: 'rgba(0,122,255,0.12)', color: C.blue },
-    'Pending Approval': { bg: 'rgba(255,149,0,0.12)', color: C.orange },
-    'Pending Return': { bg: 'rgba(255,149,0,0.12)', color: C.orange },
+      case 'WORKING':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#34C759]" />
+            <span className="text-[13px] font-medium text-black">Working</span>
+            {emp.loginTime && (
+              <span className="text-[13px] text-[#8E8E93]">
+                · Since {fmtTime(emp.loginTime)}
+              </span>
+            )}
+            {totals?.workingSec > 0 && (
+              <span className="text-[12px] text-[#8E8E93] ml-auto">
+                ({fmtDurationShort(totals.workingSec)})
+              </span>
+            )}
+          </div>
+        );
+
+      case 'LUNCH':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#FF9500] animate-pulse" />
+            <span className="text-[13px] font-semibold text-black">On Lunch</span>
+            <span className="text-[13px] font-mono text-[#FF9500] tabular-nums">
+              · {elapsedSec(currentSessionStart, now)}
+            </span>
+          </div>
+        );
+
+      case 'TEA':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#FF9500] animate-pulse" />
+            <span className="text-[13px] font-semibold text-black">On Tea</span>
+            <span className="text-[13px] font-mono text-[#FF9500] tabular-nums">
+              · {elapsedSec(currentSessionStart, now)}
+            </span>
+          </div>
+        );
+
+      case 'LESSON':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#AF52DE] animate-pulse" />
+            <span className="text-[13px] font-semibold text-black">On Lesson</span>
+            <span className="text-[13px] font-mono text-[#AF52DE] tabular-nums">
+              · {elapsedSec(currentSessionStart, now)}
+            </span>
+            {currentExpectedDurationMin && (
+              <span className="text-[11px] text-[#8E8E93]">
+                (Exp {currentExpectedDurationMin}m)
+              </span>
+            )}
+          </div>
+        );
+
+      case 'LEFT_EARLY':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#FF3B30]" />
+            <span className="text-[13px] font-semibold text-[#FF3B30]">Left Early</span>
+            {emp.earlyLeaveTime && (
+              <span className="text-[12px] text-[#8E8E93]">
+                · {fmtTime(emp.earlyLeaveTime)}
+              </span>
+            )}
+          </div>
+        );
+
+      case 'LOGGED_OUT':
+        return (
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#8E8E93]" />
+            <span className="text-[13px] font-medium text-[#8E8E93]">Logged Out</span>
+            {emp.loginTime && emp.logoutTime && (
+              <span className="text-[12px] text-[#8E8E93]">
+                · {fmtTime(emp.loginTime)} – {fmtTime(emp.logoutTime)}
+              </span>
+            )}
+          </div>
+        );
+
+      default:
+        return null;
+    }
   };
-  const s = map[status] || { bg: 'rgba(142,142,147,0.12)', color: C.muted };
+
   return (
-    <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full" style={{ background: s.bg, color: s.color }}>
-      {status}
-    </span>
+    <div className="bg-white rounded-[16px] p-4 border border-[#E5E5EA]/70 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+      {/* Header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <div className="text-[17px] font-semibold text-black tracking-tight flex items-center gap-1.5">
+            {emp.name}
+            {totals?.correctionCount > 0 && (
+              <span className="text-[10px] text-[#FF9500] font-medium bg-[#FF9500]/10 px-1.5 py-0.5 rounded-full">
+                {totals.correctionCount} corr
+              </span>
+            )}
+          </div>
+          <div className="text-[13px] text-[#8E8E93] mt-0.5">
+            {emp.shift || 'Morning Shift'} · @{emp.username}
+          </div>
+        </div>
+
+        <button
+          onClick={() => onOpenMore(emp)}
+          className="p-1 text-[#8E8E93] active:opacity-50 text-[18px] font-bold tracking-widest leading-none"
+        >
+          •••
+        </button>
+      </div>
+
+      {/* Current State indicator */}
+      <div className="mt-2.5 pb-3 border-b border-[#E5E5EA]/60">
+        {renderStatus()}
+      </div>
+
+      {/* Action Buttons */}
+      <div className="mt-3">
+        {state === 'NOT_LOGGED_IN' && (
+          <button
+            onClick={() => onAction(emp, 'login')}
+            className="w-full py-2.5 bg-[#007AFF] text-white rounded-[12px] text-[15px] font-semibold active:opacity-80 transition-opacity"
+          >
+            Log In
+          </button>
+        )}
+
+        {state === 'WORKING' && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onAction(emp, 'lunch_start')}
+              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+            >
+              Lunch
+            </button>
+            <button
+              onClick={() => onAction(emp, 'tea_start')}
+              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+            >
+              Tea
+            </button>
+            <button
+              onClick={() => onOpenLesson(emp)}
+              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+            >
+              Lesson
+            </button>
+            <button
+              onClick={() => onOpenMore(emp)}
+              className="px-3 py-2 bg-[#F2F2F7] text-[#8E8E93] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+            >
+              More
+            </button>
+          </div>
+        )}
+
+        {(state === 'LUNCH' || state === 'TEA' || state === 'LESSON') && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                if (state === 'LUNCH') onAction(emp, 'lunch_return');
+                else if (state === 'TEA') onAction(emp, 'tea_return');
+                else if (state === 'LESSON') onAction(emp, 'lesson_return');
+              }}
+              className="flex-1 py-2.5 bg-[#007AFF] text-white rounded-[12px] text-[15px] font-semibold active:opacity-85 transition-opacity"
+            >
+              Return to Work
+            </button>
+            <button
+              onClick={() => {
+                if (state === 'LUNCH') onAction(emp, 'lunch_undo');
+                else if (state === 'TEA') onAction(emp, 'tea_undo');
+                else if (state === 'LESSON') onAction(emp, 'lesson_undo');
+              }}
+              className="px-4 py-2.5 bg-[#F2F2F7] text-[#FF3B30] rounded-[12px] text-[15px] font-semibold active:bg-[#E5E5EA] transition-colors"
+            >
+              Undo
+            </button>
+          </div>
+        )}
+
+        {(state === 'LEFT_EARLY' || state === 'LOGGED_OUT') && (
+          <div className="flex items-center justify-between">
+            <div className="text-[12px] text-[#8E8E93]">
+              {totals?.workingSec > 0 && `Work: ${fmtDurationShort(totals.workingSec)}`}
+            </div>
+            <button
+              onClick={() => {
+                if (state === 'LEFT_EARLY') onAction(emp, 'early_leave_undo');
+                else onAction(emp, 'logout_undo');
+              }}
+              className="px-3 py-1.5 bg-[#F2F2F7] text-[#007AFF] rounded-[8px] text-[13px] font-semibold active:bg-[#E5E5EA]"
+            >
+              Undo / Reopen
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
-function BreakBadge({ type, info, now }) {
-  const icon = type === 'lunch' ? <UtensilsCrossed size={14} /> : <Coffee size={14} />;
-  const label = type === 'lunch' ? 'Lunch' : 'Tea';
-  const color = type === 'lunch' ? C.orange : C.green;
-
-  if (!info || info.status === 'Not Taken') {
-    return (
-      <div className="flex items-center gap-1 text-[12px] text-[#8E8E93]">
-        {icon}<span>{label}</span><span>·</span><span>Not taken</span>
-      </div>
-    );
-  }
-  if (info.status === 'Completed') {
-    return (
-      <div className="flex items-center gap-1 text-[12px] text-[#8E8E93]">
-        {icon}
-        <span>{label}</span>
-        <Check size={14} className="text-[#34C759]" />
-        <span>
-          {info.durationSec != null
-            ? `${Math.floor(info.durationSec / 60)}m ${info.durationSec % 60}s`
-            : `${info.durationMin} min`}
-        </span>
-      </div>
-    );
-  }
-  if (info.status === 'Running') {
-    return (
-      <div className="flex items-center gap-1 text-[12px] font-medium" style={{ color }}>
-        {icon}<span>{label}</span>
-        <span className="ml-1 tabular-nums">{elapsed(info.startAt, now)}</span>
-      </div>
-    );
-  }
-  if (info.status === 'Pending') {
-    return (
-      <div className="flex items-center gap-1 text-[12px] font-medium" style={{ color: C.orange }}>
-        {icon}<span>{label}</span><span>· Pending</span>
-      </div>
-    );
-  }
-  if (info.status === 'Pending Return') {
-    return (
-      <div className="flex items-center gap-1 text-[12px] font-medium" style={{ color: C.orange }}>
-        {icon}<span>{label}</span><span>· Return?</span>
-      </div>
-    );
-  }
-  return null;
-}
-
-// ------------------------ Dashboard ------------------------
-function DashboardTab({ areaName }) {
+// ============================================================================
+// TAB 1: TODAY (ZERO DELAY OPTIMISTIC OPERATIONS)
+// ============================================================================
+function TodayTab({ currentAreaId, areas, onSwitchArea }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [offset, setOffset] = useState(0);
+  const [serverOffset, setServerOffset] = useState(0);
+  const [filterState, setFilterState] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const now = useNow(offset);
+  // Sheet states
+  const [activeLessonEmp, setActiveLessonEmp] = useState(null);
+  const [activeEarlyLeaveEmp, setActiveEarlyLeaveEmp] = useState(null);
+  const [activeMoreEmp, setActiveMoreEmp] = useState(null);
+  const [activeTimelineEmp, setActiveTimelineEmp] = useState(null);
 
-  const load = async () => {
+  const now = useFastClock(serverOffset);
+
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const d = await api('/dashboard');
-      if (d.serverTime) setOffset(Date.now() - new Date(d.serverTime).getTime());
-      setData(d);
-    } finally { setLoading(false); }
+      const res = await api(`/today?areaId=${currentAreaId}&date=${todayStr()}`);
+      if (res.serverTime) {
+        setServerOffset(Date.now() - new Date(res.serverTime).getTime());
+      }
+      setData(res);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    load();
-    const i = setInterval(load, 3000);
-    return () => clearInterval(i);
-  }, []);
+    if (currentAreaId) loadData();
+  }, [currentAreaId]);
 
-  const act = async (fn) => { fx.tap(); try { await fn(); fx.success(); await load(); } catch (e) { fx.error(); alert(e.message); } };
+  // INSTANT OPTIMISTIC ACTION (0ms UI latency)
+  const handleOptimisticAction = (emp, action, payload = {}) => {
+    fx.tap();
+    const prevEmployees = data?.employees ? [...data.employees] : [];
+    const currentTime = new Date();
 
-  if (loading && !data) {
-    return (
-      <div className="flex h-[calc(100vh-80px)] flex-col items-center justify-center bg-[#F5F5F7]">
-        {/* Logo */}
-        <div
-          className="mb-5 flex h-20 w-20 animate-pulse items-center justify-center rounded-3xl bg-white shadow-sm"
-        >
-          <Image
-            src="/icon.svg"
-            alt="ShiftOps"
-            width={48}
-            height={48}
-            priority
-          />
-        </div>
+    let nextState = emp.state;
+    let nextSessionStart = emp.currentSessionStart;
+    let nextExpectedDurationMin = emp.currentExpectedDurationMin;
+    let nextLoginTime = emp.loginTime;
+    let nextLogoutTime = emp.logoutTime;
+    let nextEarlyLeaveTime = emp.earlyLeaveTime;
 
-        {/* App Name */}
-        <h1 className="text-[30px] font-bold tracking-tight text-[#1D1D1F]">
-          ShiftOps
-        </h1>
+    if (action === 'login') {
+      nextState = 'WORKING';
+      nextLoginTime = currentTime;
+      nextSessionStart = currentTime;
+    } else if (action === 'lunch_start') {
+      nextState = 'LUNCH';
+      nextSessionStart = currentTime;
+    } else if (action === 'lunch_return') {
+      nextState = 'WORKING';
+      nextSessionStart = currentTime;
+    } else if (action === 'lunch_undo') {
+      nextState = 'WORKING';
+      nextSessionStart = emp.loginTime || currentTime;
+    } else if (action === 'tea_start') {
+      nextState = 'TEA';
+      nextSessionStart = currentTime;
+    } else if (action === 'tea_return') {
+      nextState = 'WORKING';
+      nextSessionStart = currentTime;
+    } else if (action === 'tea_undo') {
+      nextState = 'WORKING';
+      nextSessionStart = emp.loginTime || currentTime;
+    } else if (action === 'lesson_start') {
+      nextState = 'LESSON';
+      nextSessionStart = currentTime;
+      nextExpectedDurationMin = payload.expectedDurationMin || 60;
+    } else if (action === 'lesson_return') {
+      nextState = 'WORKING';
+      nextSessionStart = currentTime;
+      nextExpectedDurationMin = null;
+    } else if (action === 'lesson_undo') {
+      nextState = 'WORKING';
+      nextSessionStart = emp.loginTime || currentTime;
+      nextExpectedDurationMin = null;
+    } else if (action === 'early_leave') {
+      nextState = 'LEFT_EARLY';
+      nextEarlyLeaveTime = currentTime;
+    } else if (action === 'early_leave_undo') {
+      nextState = 'WORKING';
+      nextEarlyLeaveTime = null;
+    } else if (action === 'logout') {
+      nextState = 'LOGGED_OUT';
+      nextLogoutTime = currentTime;
+    } else if (action === 'logout_undo') {
+      nextState = 'WORKING';
+      nextLogoutTime = null;
+    } else if (action === 'login_undo') {
+      nextState = 'NOT_LOGGED_IN';
+      nextLoginTime = null;
+      nextSessionStart = null;
+    }
 
-        {/* Subtitle */}
-        <p className="mt-2 text-[15px] text-[#8E8E93]">
-          Preparing things for you...
-        </p>
+    // Update state SYNCHRONOUSLY -> Instant 0ms visual response
+    setData((prev) => {
+      if (!prev?.employees) return prev;
+      const updated = prev.employees.map((e) => {
+        if (e.id !== emp.id) return e;
+        return {
+          ...e,
+          state: nextState,
+          currentSessionStart: nextSessionStart,
+          currentExpectedDurationMin: nextExpectedDurationMin,
+          loginTime: nextLoginTime,
+          logoutTime: nextLogoutTime,
+          earlyLeaveTime: nextEarlyLeaveTime,
+        };
+      });
+      const summary = {
+        totalScheduled: updated.length,
+        working: updated.filter((c) => c.state === 'WORKING').length,
+        lunch: updated.filter((c) => c.state === 'LUNCH').length,
+        tea: updated.filter((c) => c.state === 'TEA').length,
+        lesson: updated.filter((c) => c.state === 'LESSON').length,
+        leftEarly: updated.filter((c) => c.state === 'LEFT_EARLY').length,
+        loggedOut: updated.filter((c) => c.state === 'LOGGED_OUT').length,
+        notLoggedIn: updated.filter((c) => c.state === 'NOT_LOGGED_IN').length,
+      };
+      return { ...prev, employees: updated, summary };
+    });
 
-        {/* Animated dots */}
-        <div className="mt-8 flex gap-2">
-          <span
-            className="h-2 w-2 animate-bounce rounded-full bg-[#007AFF]"
-            style={{ animationDelay: "0ms" }}
-          />
-          <span
-            className="h-2 w-2 animate-bounce rounded-full bg-[#007AFF]"
-            style={{ animationDelay: "15ms" }}
-          />
-          <span
-            className="h-2 w-2 animate-bounce rounded-full bg-[#007AFF]"
-            style={{ animationDelay: "30ms" }}
-          />
-        </div>
-      </div>
-    );
-  }
-  const s = data?.summary || {};
+    // Execute in background
+    api('/operations/action', {
+      method: 'POST',
+      body: {
+        employeeId: emp.id,
+        date: todayStr(),
+        areaId: currentAreaId,
+        action,
+        payload,
+      },
+    })
+      .then((res) => {
+        if (res?.state) {
+          setData((prev) => {
+            if (!prev?.employees) return prev;
+            const synced = prev.employees.map((e) => {
+              if (e.id !== emp.id) return e;
+              return {
+                ...e,
+                state: res.state.state,
+                currentSessionStart: res.state.currentSessionStart,
+                currentExpectedDurationMin: res.state.currentExpectedDurationMin,
+                loginTime: res.state.loginTime,
+                logoutTime: res.state.logoutTime,
+                earlyLeaveTime: res.state.earlyLeaveTime,
+                earlyLeaveReason: res.state.earlyLeaveReason,
+                totals: {
+                  workingSec: res.state.totalWorkingSec,
+                  lunchSec: res.state.totalLunchSec,
+                  teaSec: res.state.totalTeaSec,
+                  lessonSec: res.state.totalLessonSec,
+                  awaySec: res.state.totalAwaySec,
+                  correctionCount: res.state.correctionCount,
+                },
+                records: {
+                  lunch: res.state.lunchRecords,
+                  tea: res.state.teaRecords,
+                  lesson: res.state.lessonRecords,
+                },
+              };
+            });
+            return { ...prev, employees: synced };
+          });
+        }
+      })
+      .catch((err) => {
+        // Rollback on failure
+        setData((prev) => ({ ...prev, employees: prevEmployees }));
+        alert('Action could not be saved: ' + err.message);
+      });
+  };
+
+  const filteredEmployees = useMemo(() => {
+    if (!data?.employees) return [];
+    return data.employees.filter((e) => {
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const match =
+          e.name.toLowerCase().includes(q) ||
+          (e.username && e.username.toLowerCase().includes(q));
+        if (!match) return false;
+      }
+      if (filterState === 'WORKING') return e.state === 'WORKING';
+      if (filterState === 'AWAY')
+        return e.state === 'LUNCH' || e.state === 'TEA' || e.state === 'LESSON';
+      if (filterState === 'OUT')
+        return e.state === 'LEFT_EARLY' || e.state === 'LOGGED_OUT';
+      return true;
+    });
+  }, [data?.employees, filterState, searchQuery]);
 
   return (
-    <div>
-      <LargeTitle title="Today" />
-      <div className="px-5 text-[15px] text-[#8E8E93] -mt-2">
-        {fmtDateFull(londonNow())} ·{" "}
-        {londonNow().toLocaleTimeString("en-GB", {
-          timeZone: "Europe/London",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false, // change to true if you want 9:42 PM instead of 21:42
-        })}{" "}
-        · {areaName}
-      </div>
-      <div className="px-4 mt-5 grid grid-cols-3 gap-2">
-        <StatCard label="Working" value={s.working ?? 0} color={C.green} />
-        <StatCard label="On Break" value={s.onBreak ?? 0} color={C.blue} />
-        <StatCard label="Pending" value={s.pendingApproval ?? 0} color={C.orange} />
-      </div>
-      <div className="px-4 mt-2 grid grid-cols-2 gap-2">
-        <StatCard label="Lunch Completed" value={s.lunchCompleted ?? 0} color={C.orange} />
-        <StatCard label="Tea Completed" value={s.teaCompleted ?? 0} color={C.green} />
+    <div className="pb-28">
+      {/* iOS Navigation Header */}
+      <div className="px-5 pt-4 pb-1">
+        <div className="flex items-center justify-between">
+          <span className="text-[13px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+            {fmtDateHeading(todayStr())}
+          </span>
+          <div className="flex items-center gap-1 text-[13px] font-medium text-[#007AFF]">
+            <Building2 size={14} />
+            <select
+              value={currentAreaId}
+              onChange={(e) => onSwitchArea(e.target.value)}
+              className="bg-transparent font-semibold text-[#007AFF] outline-none cursor-pointer"
+            >
+              {areas.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <h1 className="text-[34px] font-bold tracking-tight text-black mt-0.5">
+          Today
+        </h1>
+        {data?.summary && (
+          <div className="text-[13px] text-[#8E8E93] mt-0.5">
+            {data.summary.totalScheduled} scheduled · {data.summary.working} working ·{' '}
+            {data.summary.lunch + data.summary.tea + data.summary.lesson} away ·{' '}
+            {data.summary.loggedOut + data.summary.leftEarly} completed
+          </div>
+        )}
       </div>
 
-      <Section header="On Shift">
-        {(data?.employees || []).length === 0 && (
-          <div className="p-6 text-center text-[#8E8E93] text-[14px]">No employees on today's roster. Create one in Roster.</div>
+      {/* iOS Search Field */}
+      <div className="px-4 mt-3">
+        <div className="h-[36px] bg-[#767680]/12 rounded-[10px] px-2.5 flex items-center gap-2">
+          <Search size={16} className="text-[#8E8E93]" />
+          <input
+            type="text"
+            placeholder="Search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="flex-1 bg-transparent text-[15px] outline-none text-black placeholder:text-[#8E8E93]"
+          />
+        </div>
+
+        {/* Native iOS Segmented Control */}
+        <div className="mt-3 bg-[#767680]/12 p-[2px] rounded-[9px] flex">
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'WORKING', label: 'Working' },
+            { id: 'AWAY', label: 'Away' },
+            { id: 'OUT', label: 'Completed' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => {
+                fx.tap();
+                setFilterState(tab.id);
+              }}
+              className={`flex-1 py-1 text-center text-[13px] rounded-[7px] transition-all ${
+                filterState === tab.id
+                  ? 'bg-white text-black font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.08)]'
+                  : 'text-[#000000]/70 font-medium active:text-black'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Employee List */}
+      <div className="mt-4 px-4 space-y-3">
+        {loading && !data && (
+          <div className="py-12 text-center text-[#8E8E93] text-[14px]">
+            Loading today…
+          </div>
         )}
-        {(data?.employees || []).map((e, idx) => (
-          <div key={e.id} className="px-4 py-3.5" style={{ borderTop: idx > 0 ? '1px solid rgba(0,0,0,0.06)' : undefined }}>
-            <div className="flex items-start justify-between">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[17px] font-semibold text-[#1D1D1F]">{e.name}</span>
-                  <StatusPill status={e.currentStatus} />
+
+        {!loading && filteredEmployees.length === 0 && (
+          <div className="py-12 text-center text-[#8E8E93]">
+            <div className="text-[16px] font-semibold text-black">No Employees</div>
+            <div className="text-[13px] text-[#8E8E93] mt-1">
+              Assign employees for today in the Roster tab.
+            </div>
+          </div>
+        )}
+
+        {filteredEmployees.map((emp) => (
+          <EmployeeRow
+            key={emp.id}
+            emp={emp}
+            now={now}
+            onAction={handleOptimisticAction}
+            onOpenLesson={(e) => setActiveLessonEmp(e)}
+            onOpenEarlyLeave={(e) => setActiveEarlyLeaveEmp(e)}
+            onOpenMore={(e) => setActiveMoreEmp(e)}
+          />
+        ))}
+      </div>
+
+      {/* NATIVE iOS ACTION SHEET: LESSON */}
+      {activeLessonEmp && (
+        <NativeActionSheet onClose={() => setActiveLessonEmp(null)}>
+          <div className="px-4 py-3 text-center border-b border-[#E5E5EA]">
+            <div className="text-[13px] font-semibold text-[#8E8E93] uppercase tracking-wider">
+              Lesson Duration
+            </div>
+            <div className="text-[13px] text-[#8E8E93] mt-0.5">
+              Select expected lesson duration for {activeLessonEmp.name}
+            </div>
+          </div>
+          {[30, 45, 60, 120].map((m) => (
+            <button
+              key={m}
+              onClick={() => {
+                handleOptimisticAction(activeLessonEmp, 'lesson_start', {
+                  expectedDurationMin: m,
+                });
+                setActiveLessonEmp(null);
+              }}
+              className="w-full py-3.5 text-center text-[20px] text-[#007AFF] font-normal active:bg-[#E5E5EA] border-b border-[#E5E5EA]"
+            >
+              {m} minutes
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              const custom = prompt('Enter custom duration in minutes:', '85');
+              const num = parseInt(custom, 10);
+              if (num && num > 0) {
+                handleOptimisticAction(activeLessonEmp, 'lesson_start', {
+                  expectedDurationMin: num,
+                });
+                setActiveLessonEmp(null);
+              }
+            }}
+            className="w-full py-3.5 text-center text-[20px] text-[#007AFF] font-normal active:bg-[#E5E5EA]"
+          >
+            Custom…
+          </button>
+        </NativeActionSheet>
+      )}
+
+      {/* NATIVE iOS ACTION SHEET: EARLY LEAVE */}
+      {activeEarlyLeaveEmp && (
+        <NativeActionSheet onClose={() => setActiveEarlyLeaveEmp(null)}>
+          <div className="px-4 py-3 text-center border-b border-[#E5E5EA]">
+            <div className="text-[13px] font-semibold text-[#FF3B30] uppercase tracking-wider">
+              Early Leave
+            </div>
+            <div className="text-[13px] text-[#8E8E93] mt-0.5">
+              {activeEarlyLeaveEmp.name} will be marked as left early at{' '}
+              {fmtTime(new Date())}.
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              handleOptimisticAction(activeEarlyLeaveEmp, 'early_leave', {
+                reason: 'Early Leave / Unpaid',
+              });
+              setActiveEarlyLeaveEmp(null);
+            }}
+            className="w-full py-3.5 text-center text-[20px] text-[#FF3B30] font-semibold active:bg-[#E5E5EA]"
+          >
+            Confirm Early Leave
+          </button>
+        </NativeActionSheet>
+      )}
+
+      {/* NATIVE iOS ACTION SHEET: MORE */}
+      {activeMoreEmp && (
+        <NativeActionSheet onClose={() => setActiveMoreEmp(null)}>
+          <div className="px-4 py-3 text-center border-b border-[#E5E5EA]">
+            <div className="text-[13px] font-semibold text-[#8E8E93] uppercase tracking-wider">
+              {activeMoreEmp.name}
+            </div>
+            <div className="text-[13px] text-[#8E8E93] mt-0.5">Supervisor Operations</div>
+          </div>
+
+          {activeMoreEmp.state === 'WORKING' && (
+            <>
+              <button
+                onClick={() => {
+                  const emp = activeMoreEmp;
+                  setActiveMoreEmp(null);
+                  handleOptimisticAction(emp, 'logout');
+                }}
+                className="w-full py-3.5 text-center text-[20px] text-black font-normal active:bg-[#E5E5EA] border-b border-[#E5E5EA]"
+              >
+                Log Out
+              </button>
+              <button
+                onClick={() => {
+                  const emp = activeMoreEmp;
+                  setActiveMoreEmp(null);
+                  setActiveEarlyLeaveEmp(emp);
+                }}
+                className="w-full py-3.5 text-center text-[20px] text-[#FF3B30] font-normal active:bg-[#E5E5EA] border-b border-[#E5E5EA]"
+              >
+                Record Early Leave
+              </button>
+              <button
+                onClick={() => {
+                  const emp = activeMoreEmp;
+                  setActiveMoreEmp(null);
+                  handleOptimisticAction(emp, 'login_undo');
+                }}
+                className="w-full py-3.5 text-center text-[20px] text-[#FF9500] font-normal active:bg-[#E5E5EA] border-b border-[#E5E5EA]"
+              >
+                Undo Login
+              </button>
+            </>
+          )}
+
+          <button
+            onClick={() => {
+              const emp = activeMoreEmp;
+              setActiveMoreEmp(null);
+              setActiveTimelineEmp(emp);
+            }}
+            className="w-full py-3.5 text-center text-[20px] text-[#007AFF] font-normal active:bg-[#E5E5EA]"
+          >
+            View Event History
+          </button>
+        </NativeActionSheet>
+      )}
+
+      {/* TIMELINE SHEET */}
+      {activeTimelineEmp && (
+        <TimelineSheet
+          emp={activeTimelineEmp}
+          onClose={() => setActiveTimelineEmp(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// Native iOS UIActionSheet wrapper
+function NativeActionSheet({ children, onClose }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end justify-center p-3"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm flex flex-col gap-2"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bg-white/95 backdrop-blur-xl rounded-[14px] overflow-hidden shadow-lg">
+          {children}
+        </div>
+        <button
+          onClick={onClose}
+          className="w-full py-3.5 bg-white rounded-[14px] text-center text-[20px] font-semibold text-[#007AFF] active:bg-[#E5E5EA] shadow-sm"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TimelineSheet({ emp, onClose }) {
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await api(`/operations/events?employeeId=${emp.id}&date=${todayStr()}`);
+        setEvents(res.events || []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [emp.id]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end justify-center"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-white rounded-t-[20px] p-5 max-h-[80vh] flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-9 h-1 bg-[#D1D1D6] rounded-full mx-auto mb-3" />
+        <div className="flex items-center justify-between pb-3 border-b border-[#E5E5EA]">
+          <h2 className="text-[17px] font-bold text-black">{emp.name} — History</h2>
+          <button onClick={onClose} className="text-[#007AFF] font-semibold text-[16px]">
+            Done
+          </button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 divide-y divide-[#E5E5EA] py-2">
+          {loading && <div className="text-center text-[#8E8E93] py-6">Loading…</div>}
+          {!loading && events.length === 0 && (
+            <div className="text-center text-[#8E8E93] py-6 text-[14px]">
+              No events recorded today.
+            </div>
+          )}
+          {events.map((ev, i) => (
+            <div key={ev.id || i} className="py-2.5 flex items-center justify-between">
+              <div>
+                <div
+                  className={`text-[15px] ${
+                    ev.eventType.includes('UNDO')
+                      ? 'text-[#FF9500] font-semibold'
+                      : 'text-black font-medium'
+                  }`}
+                >
+                  {ev.eventType}
                 </div>
-                <div className="text-[13px] text-[#8E8E93] mt-0.5">{e.username} · {e.role}</div>
-                <div className="flex items-center gap-4 mt-2">
-                  <BreakBadge type="lunch" info={e.lunch} now={now} />
-                  <BreakBadge type="tea" info={e.tea} now={now} />
-                </div>
+                {ev.payload?.expectedDurationMin && (
+                  <div className="text-[12px] text-[#8E8E93]">
+                    Expected: {ev.payload.expectedDurationMin}m
+                  </div>
+                )}
+                {ev.payload?.reason && (
+                  <div className="text-[12px] text-[#8E8E93]">{ev.payload.reason}</div>
+                )}
+              </div>
+              <div className="text-[13px] font-mono text-[#8E8E93]">
+                {fmtTime(ev.timestamp)}
               </div>
             </div>
-            <EmployeeActions e={e} act={act} />
-          </div>
-        ))}
-      </Section>
-
-      <div className="h-24" />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-function EmployeeActions({ e, act }) {
-  const s = e.activeSession;
-  if (s?.status === 'pending') {
-    return (
-      <div className="mt-3 flex gap-2">
-        <button onClick={() => act(() => api(`/breaks/${s.id}/approve`, { method: 'POST' }))}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold text-white" style={{ background: C.green }}>
-          Approve {s.type === 'lunch' ? 'Lunch' : 'Tea'}
-        </button>
-        <button onClick={() => act(() => api(`/breaks/${s.id}/reject`, { method: 'POST' }))}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold" style={{ background: '#F2F2F7', color: C.red }}>
-          Reject
-        </button>
-      </div>
-    );
-  }
-  if (s?.status === 'pending_return') {
-    return (
-      <div className="mt-3 flex gap-2">
-        <button onClick={() => act(() => api(`/breaks/${s.id}/approve`, { method: 'POST' }))}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold text-white" style={{ background: C.green }}>
-          Approve Return
-        </button>
-        <button onClick={() => act(() => api(`/breaks/${s.id}/end`, { method: 'POST' }))}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold" style={{ background: '#F2F2F7', color: C.text }}>
-          Force End
-        </button>
-      </div>
-    );
-  }
-  if (s?.status === 'active') {
-    return (
-      <div className="mt-3">
-        <button onClick={() => act(() => api(`/breaks/${s.id}/end`, { method: 'POST' }))}
-          className="w-full rounded-xl py-2 text-[15px] font-semibold" style={{ background: '#F2F2F7', color: C.text }}>
-          End Break
-        </button>
-      </div>
-    );
-  }
-  // No active session — show start buttons for whichever breaks are available
-  const showLunch = e.lunch.status === 'Not Taken';
-  const showTea = e.tea.status === 'Not Taken';
-  if (!showLunch && !showTea) return null;
-  return (
-    <div className="mt-3 flex gap-2">
-      {showLunch && (
-        <button onClick={() => { if (confirm(`Start Lunch for ${e.name}?`)) act(() => api('/breaks/start', { method: 'POST', body: { employeeId: e.id, type: 'lunch' } })); }}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold" style={{ background: 'rgba(255,149,0,0.12)', color: C.orange }}>
-          Start Lunch
-        </button>
-      )}
-      {showTea && (
-        <button onClick={() => { if (confirm(`Start Tea for ${e.name}?`)) act(() => api('/breaks/start', { method: 'POST', body: { employeeId: e.id, type: 'tea' } })); }}
-          className="flex-1 rounded-xl py-2 text-[15px] font-semibold" style={{ background: 'rgba(52,199,89,0.12)', color: C.green }}>
-          Start Tea
-        </button>
-      )}
-    </div>
-  );
-}
-
-// ------------------------ Roster ------------------------
+// ============================================================================
+// TAB 2: ROSTER SCHEDULING (PRESERVED)
+// ============================================================================
 function RosterTab({ areaId }) {
   const [month, setMonth] = useState(() => {
     const d = new Date();
@@ -354,100 +858,125 @@ function RosterTab({ areaId }) {
 
   const monthStr = `${month.y}-${String(month.m + 1).padStart(2, '0')}`;
 
-  const loadCal = async () => {
+  const loadCalendar = async () => {
     if (!areaId) return;
     try {
       const { dates } = await api(`/rosters/calendar?areaId=${areaId}&month=${monthStr}`);
       const map = {};
-      dates.forEach(d => map[d.date] = d.count);
+      (dates || []).forEach((d) => (map[d.date] = d.count));
       setCalendar(map);
-    } catch { }
+    } catch (e) {
+      console.error(e);
+    }
   };
 
-  useEffect(() => { loadCal(); }, [areaId, monthStr]);
+  useEffect(() => {
+    loadCalendar();
+  }, [areaId, monthStr]);
 
-  // Build calendar grid
   const daysInMonth = new Date(month.y, month.m + 1, 0).getDate();
-  const firstDay = new Date(month.y, month.m, 1).getDay(); // 0=Sun
+  const firstDay = new Date(month.y, month.m, 1).getDay();
   const cells = [];
   for (let i = 0; i < firstDay; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
-  const today = londonNow();
-
-  const dateKey = (d) => `${month.y}-${String(month.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const dateKey = (d) =>
+    `${month.y}-${String(month.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   const todayKey = todayStr();
 
-  const isToday = (d) => dateKey(d) === todayKey;
-
-  const isPast = (d) => dateKey(d) < todayKey;
   const shiftMonth = (delta) => {
-    let y = month.y, m = month.m + delta;
-    if (m < 0) { m = 11; y--; }
-    if (m > 11) { m = 0; y++; }
+    let y = month.y,
+      m = month.m + delta;
+    if (m < 0) {
+      m = 11;
+      y--;
+    }
+    if (m > 11) {
+      m = 0;
+      y++;
+    }
     setMonth({ y, m });
   };
 
   return (
-    <div>
-      <LargeTitle title="Roster" />
-      <div className="px-5 -mt-2 flex items-center justify-between">
-        <button onClick={() => shiftMonth(-1)} className="p-2 -ml-2"><ChevronLeft size={22} /></button>
-        <div className="text-[17px] font-semibold text-[#1D1D1F]">
-          {new Date(month.y, month.m).toLocaleDateString([], { month: 'long', year: 'numeric' })}
+    <div className="pb-28">
+      <div className="px-5 pt-4 pb-1 flex items-center justify-between">
+        <div>
+          <span className="text-[13px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+            Monthly Schedule
+          </span>
+          <h1 className="text-[34px] font-bold tracking-tight text-black mt-0.5">
+            Roster
+          </h1>
         </div>
-        <button onClick={() => shiftMonth(1)} className="p-2 -mr-2 rotate-180"><ChevronLeft size={22} /></button>
       </div>
 
-      <div className="mx-4 mt-4 bg-white rounded-2xl p-3" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-        <div className="grid grid-cols-7 text-center text-[12px] text-[#8E8E93] font-medium mb-2">
-          {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => <div key={i}>{d}</div>)}
+      <div className="px-5 mt-2 flex items-center justify-between">
+        <button onClick={() => shiftMonth(-1)} className="p-1 text-[#007AFF]">
+          <ChevronLeft size={24} />
+        </button>
+        <div className="text-[17px] font-bold text-black">
+          {new Date(month.y, month.m).toLocaleDateString([], {
+            month: 'long',
+            year: 'numeric',
+          })}
         </div>
-        <div className="grid grid-cols-7 gap-1">
+        <button onClick={() => shiftMonth(1)} className="p-1 text-[#007AFF]">
+          <ChevronRight size={24} />
+        </button>
+      </div>
+
+      <div className="mx-4 mt-3 bg-white rounded-[16px] p-4 border border-[#E5E5EA]/70">
+        <div className="grid grid-cols-7 text-center text-[12px] font-semibold text-[#8E8E93] mb-3">
+          {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((d) => (
+            <div key={d}>{d}</div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-1.5">
           {cells.map((d, i) => {
             if (!d) return <div key={i} />;
             const key = dateKey(d);
-            const hasRoster = calendar[key] > 0;
-            const past = isPast(d);
-            const today_ = isToday(d);
-            let bg = '#F2F2F7', color = C.text;
-            if (past) { bg = '#F2F2F7'; color = C.grey; }
-            else if (hasRoster) { bg = 'rgba(52,199,89,0.15)'; color = C.green; }
-            else { bg = 'rgba(255,149,0,0.15)'; color = C.orange; }
+            const count = calendar[key] || 0;
+            const hasRoster = count > 0;
+            const isToday = key === todayKey;
+
             return (
-              <button key={i} onClick={() => setSelectedDate(key)}
-                className="aspect-square rounded-xl flex flex-col items-center justify-center relative active:scale-95 transition"
-                style={{ background: bg, color, outline: today_ ? `2px solid ${C.blue}` : 'none', outlineOffset: -2 }}>
-                <div className="text-[15px] font-semibold">{d}</div>
-                {hasRoster && <div className="text-[10px] mt-0.5">{calendar[key]}</div>}
+              <button
+                key={i}
+                onClick={() => setSelectedDate(key)}
+                className={`aspect-square rounded-[10px] flex flex-col items-center justify-center transition active:scale-95 ${
+                  isToday
+                    ? 'ring-2 ring-[#007AFF]'
+                    : ''
+                } ${
+                  hasRoster
+                    ? 'bg-[#34C759]/15 text-[#34C759]'
+                    : 'bg-[#F2F2F7] text-black'
+                }`}
+              >
+                <span className="text-[15px] font-semibold">{d}</span>
+                {hasRoster && <span className="text-[10px] font-bold">{count}</span>}
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="mx-4 mt-4 p-4 bg-white rounded-2xl text-[13px] text-[#8E8E93] leading-relaxed">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded" style={{ background: 'rgba(52,199,89,0.4)' }} /> Roster set</span>
-          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded" style={{ background: 'rgba(255,149,0,0.4)' }} /> No roster</span>
-          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded" style={{ background: '#E5E5EA' }} /> Past</span>
-        </div>
-      </div>
-
       {selectedDate && (
-        <RosterSheet
+        <RosterAssignmentSheet
           date={selectedDate}
           areaId={areaId}
-          onClose={() => { setSelectedDate(null); loadCal(); }}
+          onClose={() => {
+            setSelectedDate(null);
+            loadCalendar();
+          }}
         />
       )}
-
-      <div className="h-24" />
     </div>
   );
 }
 
-function RosterSheet({ date, areaId, onClose }) {
+function RosterAssignmentSheet({ date, areaId, onClose }) {
   const [allEmps, setAllEmps] = useState([]);
   const [selected, setSelected] = useState(new Set());
   const [loading, setLoading] = useState(true);
@@ -455,873 +984,505 @@ function RosterSheet({ date, areaId, onClose }) {
 
   useEffect(() => {
     (async () => {
-      const [emp, ros] = await Promise.all([
-        api('/employees'),
-        api(`/rosters?areaId=${areaId}&date=${date}`),
-      ]);
-      setAllEmps(emp.employees);
-      setSelected(new Set((ros.roster?.employees || []).map(e => e.id)));
-      setLoading(false);
+      try {
+        const [empRes, rosRes] = await Promise.all([
+          api('/employees'),
+          api(`/rosters?areaId=${areaId}&date=${date}`),
+        ]);
+        setAllEmps(empRes.employees || []);
+        setSelected(new Set((rosRes.roster?.employees || []).map((e) => e.id)));
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
     })();
   }, [date, areaId]);
 
   const toggle = (id) => {
-    const n = new Set(selected);
-    if (n.has(id)) n.delete(id); else n.add(id);
-    setSelected(n);
+    fx.tap();
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
   };
 
   const save = async () => {
-    if (loading) return; // guard: don't save empty over unloaded roster
+    if (loading) return;
     setSaving(true);
+    fx.tap();
     try {
-      await api('/rosters', { method: 'POST', body: { areaId, date, employeeIds: Array.from(selected) } });
+      await api('/rosters', {
+        method: 'POST',
+        body: { areaId, date, employeeIds: Array.from(selected) },
+      });
+      fx.success();
       onClose();
-    } catch (e) { alert(e.message); }
-    finally { setSaving(false); }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-end" onClick={onClose}>
-      <div className="w-full bg-white rounded-t-3xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
-        <div className="p-4 flex items-center justify-between border-b" style={{ borderColor: C.sep }}>
-          <button onClick={onClose} className="text-[17px] text-[#007AFF]">Cancel</button>
-          <div className="text-[17px] font-semibold text-[#1D1D1F]">{fmtDateFull(date)}</div>
-          <button onClick={save} disabled={saving || loading} className="text-[17px] font-semibold text-[#007AFF] disabled:opacity-50">
-            {saving ? 'Saving…' : (loading ? 'Loading…' : 'Save')}
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end justify-center"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-white rounded-t-[20px] max-h-[85vh] flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-9 h-1 bg-[#D1D1D6] rounded-full mx-auto mt-3 shrink-0" />
+        <div className="px-5 py-3 flex items-center justify-between border-b border-[#E5E5EA] shrink-0">
+          <button onClick={onClose} className="text-[17px] text-[#007AFF]">
+            Cancel
+          </button>
+          <div className="text-[17px] font-bold text-black">{fmtDateHeading(date)}</div>
+          <button
+            onClick={save}
+            disabled={saving || loading}
+            className="text-[17px] font-bold text-[#007AFF] disabled:opacity-50"
+          >
+            {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
-        <div className="px-5 pt-3 pb-1 text-[13px] uppercase tracking-wide text-[#8E8E93] font-medium">
-          {selected.size} selected
-        </div>
-        <div className="overflow-y-auto flex-1">
-          {loading ? <div className="p-6 text-center text-[#8E8E93]">Loading…</div> :
-            allEmps.map((e, i) => (
-              <div key={e.id} onClick={() => toggle(e.id)}
-                className="px-5 py-3.5 flex items-center gap-3 active:bg-black/5 cursor-pointer"
-                style={{ borderTop: i > 0 ? `1px solid ${C.sep}` : undefined }}>
-                <div className="w-6 h-6 rounded-full flex items-center justify-center"
-                  style={{ background: selected.has(e.id) ? C.blue : '#E5E5EA' }}>
-                  {selected.has(e.id) && <Check size={16} color="white" />}
+
+        <div className="overflow-y-auto flex-1 divide-y divide-[#E5E5EA]">
+          {loading && <div className="p-8 text-center text-[#8E8E93]">Loading roster…</div>}
+          {allEmps.map((e) => {
+            const isSel = selected.has(e.id);
+            return (
+              <div
+                key={e.id}
+                onClick={() => toggle(e.id)}
+                className="px-5 py-3.5 flex items-center justify-between active:bg-[#F2F2F7] cursor-pointer"
+              >
+                <div>
+                  <div className="text-[16px] font-medium text-black">{e.name}</div>
+                  <div className="text-[13px] text-[#8E8E93]">@{e.username}</div>
                 </div>
-                <div className="flex-1">
-                  <div className="text-[16px] text-[#1D1D1F]">{e.name}</div>
-                  <div className="text-[13px] text-[#8E8E93]">{e.username} · {e.role}</div>
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                    isSel ? 'bg-[#007AFF] text-white' : 'border border-[#C7C7CC]'
+                  }`}
+                >
+                  {isSel && <Check size={16} strokeWidth={3} />}
                 </div>
               </div>
-            ))}
+            );
+          })}
         </div>
       </div>
     </div>
   );
 }
 
-// ------------------------ History ------------------------
+// ============================================================================
+// TAB 3: HISTORY & EXCEL EXPORT
+// ============================================================================
 function HistoryTab({ areaId }) {
   const [date, setDate] = useState(todayStr());
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const groupedRecords = useMemo(() => {
-    const groups = {};
-
-
-
-    records.forEach((r) => {
-      const key = r.employeeName; // later change to employeeId if you add it
-
-      if (!groups[key]) {
-        groups[key] = {
-          employeeName: r.employeeName,
-          username: r.username,
-          lunch: null,
-          tea: null,
-        };
-      }
-
-      if (r.type === "lunch") groups[key].lunch = r;
-      if (r.type === "tea") groups[key].tea = r;
-    });
-
-    return Object.values(groups);
-  }, [records]);
-
-  const exportHistory = async () => {
-    const workbook = new ExcelJS.Workbook();
-
-    workbook.creator = "ShiftOps";
-    workbook.company = "ShiftOps";
-    workbook.created = new Date();
-
-    const sheet = workbook.addWorksheet("Daily Report");
-
-    const lunchCompleted = groupedRecords.filter(r => r.lunch).length;
-
-    const teaCompleted = groupedRecords.filter(r => r.tea).length;
-
-    const lunchExceeded = groupedRecords.filter(
-      r => r.lunch?.exceeded
-    ).length;
-
-    const teaExceeded = groupedRecords.filter(
-      r => r.tea?.exceeded
-    ).length;
-    // We'll build the report here.
-    // ===== Report Title =====
-    sheet.mergeCells("A1:H1");
-    sheet.getCell("A1").value = "SHIFTOPS";
-    sheet.getCell("A1").font = {
-      size: 24,
-      bold: true,
-      color: { argb: "FFFFFFFF" },
-    };
-    sheet.getCell("A1").alignment = {
-      horizontal: "center",
-      vertical: "middle",
-    };
-    sheet.getCell("A1").fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF007AFF" },
-    };
-
-    sheet.mergeCells("A2:H2");
-    sheet.getCell("A2").value = "Daily Break Report";
-    sheet.getCell("A2").font = {
-      size: 14,
-      italic: true,
-    };
-    sheet.getCell("A2").alignment = {
-      horizontal: "center",
-    };
-
-    sheet.addRow([]);
-
-    const infoTitle = sheet.addRow(["Report Information"]);
-
-    infoTitle.getCell(1).font = {
-      bold: true,
-      size: 14,
-    };
-
-    infoTitle.getCell(1).fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FFF3F4F6" },
-    };
-
-    sheet.addRow([
-      "Date",
-      new Date(date).toLocaleDateString("en-IN", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }),
-    ]);
-
-    sheet.addRow([
-      "Generated",
-      new Date().toLocaleString("en-IN"),
-    ]);
-
-    sheet.addRow([
-      "Employees",
-      groupedRecords.length,
-    ]);
-
-    sheet.addRow([]);
-
-    const summaryTitle = sheet.addRow(["Summary"]);
-
-    summaryTitle.getCell(1).font = {
-      bold: true,
-      size: 14,
-    };
-
-    sheet.addRow([]);
-
-    const labelRow = sheet.addRow([
-      "Employees",
-      "Lunch",
-      "Tea",
-      "Exceeded",
-    ]);
-
-    const valueRow = sheet.addRow([
-      groupedRecords.length,
-      lunchCompleted,
-      teaCompleted,
-      lunchExceeded + teaExceeded,
-    ]);
-
-    [labelRow, valueRow].forEach((row, idx) => {
-      row.height = idx === 0 ? 22 : 34;
-
-      row.eachCell((cell) => {
-        cell.alignment = {
-          horizontal: "center",
-          vertical: "middle",
-        };
-
-        cell.border = {
-          top: { style: "thin", color: { argb: "FFE5E7EB" } },
-          bottom: { style: "thin", color: { argb: "FFE5E7EB" } },
-          left: { style: "thin", color: { argb: "FFE5E7EB" } },
-          right: { style: "thin", color: { argb: "FFE5E7EB" } },
-        };
-
-        cell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: {
-            argb: idx === 0 ? "FFF3F4F6" : "FFFFFFFF",
-          },
-        };
-      });
-    });
-
-    valueRow.eachCell((cell) => {
-      cell.font = {
-        bold: true,
-        size: 20,
-      };
-    });
-
-    sheet.addRow([]);
-    const headerRow = sheet.addRow([
-      "Employee",
-      "Username",
-      "Tea Duration",
-      "Lunch Duration",
-      "Lunch Start",
-      "Lunch End",
-      "Tea Start",
-      "Tea End",
-    ]);
-
-    headerRow.height = 24;
-
-    headerRow.eachCell((cell) => {
-      cell.font = {
-        bold: true,
-        color: { argb: "FFFFFFFF" },
-      };
-
-      cell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FF007AFF" },
-      };
-
-      cell.alignment = {
-        horizontal: "center",
-        vertical: "middle",
-      };
-
-      cell.border = {
-        top: { style: "thin" },
-        left: { style: "thin" },
-        bottom: { style: "thin" },
-        right: { style: "thin" },
-      };
-    });
-    groupedRecords.forEach((r, index) => {
-      const row = sheet.addRow([
-        r.employeeName,
-        r.username,
-        r.tea
-          ? (r.tea.durationSec != null
-            ? `${Math.floor(r.tea.durationSec / 60)}m ${r.tea.durationSec % 60}s`
-            : `${r.tea.durationMin} min`)
-          : "-",
-        r.lunch
-          ? (r.lunch.durationSec != null
-            ? `${Math.floor(r.lunch.durationSec / 60)}m ${r.lunch.durationSec % 60}s`
-            : `${r.lunch.durationMin} min`)
-          : "-",
-
-        r.lunch ? fmtTime(r.lunch.startAt) : "-",
-        r.lunch ? fmtTime(r.lunch.endAt) : "-",
-
-        r.tea ? fmtTime(r.tea.startAt) : "-",
-        r.tea ? fmtTime(r.tea.endAt) : "-",
-      ]);
-
-      // Alternate row colors
-      if (index % 2 === 0) {
-        row.eachCell((cell) => {
-          cell.fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: { argb: "FFF8F9FA" },
-          };
-        });
-      }
-
-      // Borders + alignment
-      row.eachCell((cell) => {
-        cell.border = {
-          top: { style: "thin", color: { argb: "FFE5E7EB" } },
-          bottom: { style: "thin", color: { argb: "FFE5E7EB" } },
-          left: { style: "thin", color: { argb: "FFE5E7EB" } },
-          right: { style: "thin", color: { argb: "FFE5E7EB" } },
-        };
-
-        cell.alignment = {
-          vertical: "middle",
-          horizontal: cell.col <= 2 ? "left" : "center",
-        };
-      });
-    });
-
-    sheet.columns = [
-      { width: 24 },
-      { width: 20 },
-      { width: 18 },
-      { width: 18 },
-      { width: 16 },
-      { width: 16 },
-      { width: 16 },
-      { width: 16 },
-    ];
-
-    sheet.views = [
-      {
-        showGridLines: false,
-        state: "frozen",
-        ySplit: headerRow.number,
-      },
-    ];
-
-    sheet.autoFilter = {
-      from: {
-        row: headerRow.number,
-        column: 1,
-      },
-      to: {
-        row: headerRow.number,
-        column: 8,
-      },
-    };
-
-
-    const buffer = await workbook.xlsx.writeBuffer();
-
-    saveAs(
-      new Blob([buffer]),
-      `ShiftOps-Daily-Report-${date}.xlsx`
-    );
-  };
   useEffect(() => {
     (async () => {
       setLoading(true);
       try {
-        const { records } = await api(`/history?areaId=${areaId}&date=${date}`);
-        setRecords(records);
-      } finally { setLoading(false); }
+        const res = await api(`/history?areaId=${areaId}&date=${date}`);
+        setRecords(res.records || []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
     })();
   }, [areaId, date]);
 
+  const exportExcel = async () => {
+    fx.tap();
+    try {
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'ShiftOps';
+      const ws = wb.addWorksheet('ShiftOps Report');
+
+      ws.addRow(['SHIFTOPS OPERATIONS REPORT', '', '', 'Date:', date]);
+      ws.addRow([]);
+      ws.addRow([
+        'Employee',
+        'Username',
+        'Status',
+        'Login',
+        'Logout / Left',
+        'Working Time',
+        'Lunch Duration',
+        'Tea Duration',
+        'Lesson Duration',
+        'Corrections',
+      ]);
+
+      records.forEach((r) => {
+        ws.addRow([
+          r.name,
+          r.username,
+          r.state,
+          r.loginTime ? fmtTime(r.loginTime) : '-',
+          r.logoutTime ? fmtTime(r.logoutTime) : (r.earlyLeaveTime ? fmtTime(r.earlyLeaveTime) : '-'),
+          fmtDuration(r.totals?.workingSec),
+          fmtDuration(r.totals?.lunchSec),
+          fmtDuration(r.totals?.teaSec),
+          fmtDuration(r.totals?.lessonSec),
+          r.totals?.correctionCount || 0,
+        ]);
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      saveAs(new Blob([buffer]), `ShiftOps-Report-${date}.xlsx`);
+      fx.success();
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
   return (
-    <div>
-      <LargeTitle title="History" />
-      <div className="mx-4 mt-2 bg-white rounded-2xl p-3 flex items-center gap-3" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-        <CalendarDays size={20} className="text-[#007AFF]" />
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)}
-          className="flex-1 bg-transparent text-[16px] outline-none text-[#1D1D1F]" />
+    <div className="pb-28">
+      <div className="px-5 pt-4 pb-1">
+        <span className="text-[13px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+          Records & Reports
+        </span>
+        <h1 className="text-[34px] font-bold tracking-tight text-black mt-0.5">
+          History
+        </h1>
+      </div>
+
+      <div className="mx-4 mt-3 bg-white rounded-[14px] p-3 border border-[#E5E5EA] flex items-center justify-between">
+        <input
+          type="date"
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+          className="bg-transparent text-[16px] font-semibold text-black outline-none"
+        />
         <button
-          onClick={exportHistory}
-          className="px-3 py-2 rounded-xl bg-[#007AFF] text-white text-[14px] font-medium"
+          onClick={exportExcel}
+          disabled={records.length === 0}
+          className="px-3.5 py-1.5 bg-[#007AFF] text-white rounded-[8px] text-[14px] font-semibold active:opacity-85 disabled:opacity-50"
         >
           Export
         </button>
       </div>
-      <Section header={`${groupedRecords.length} employees`}>
-        {loading && <div className="p-6 text-center text-[#8E8E93]">Loading…</div>}
+
+      <div className="mx-4 mt-4 bg-white rounded-[16px] border border-[#E5E5EA] divide-y divide-[#E5E5EA] overflow-hidden">
+        {loading && <div className="p-8 text-center text-[#8E8E93]">Loading…</div>}
         {!loading && records.length === 0 && (
-          <div className="p-6 text-center text-[#8E8E93] text-[14px]">No completed breaks on this date.</div>
+          <div className="p-8 text-center text-[#8E8E93] text-[14px]">
+            No records found for this date.
+          </div>
         )}
-        {groupedRecords.map((r, i) => (
-          <div
-            key={r.employeeName}
-            className="px-4 py-3.5"
-            style={{ borderTop: i > 0 ? `1px solid ${C.sep}` : undefined }}
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="text-[16px] font-medium text-[#1D1D1F]">{r.employeeName}</div>
-                <div className="text-[13px] text-[#8E8E93]">{r.username}</div>
-              </div>
-              <div className="mt-3 space-y-3">
-
-                {r.lunch && (
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <UtensilsCrossed size={14} color={C.orange} />
-                      <span className="text-[15px] font-medium">Lunch</span>
-                    </div>
-                    <div className="text-[13px] text-[#8E8E93] flex items-center gap-2">
-                      <span>{fmtTime(r.lunch.startAt)} – {fmtTime(r.lunch.endAt)}</span>
-                      <span>•</span>
-                      <span className={r.lunch.exceeded ? "text-[#FF3B30]" : ""}>
-                        {r.lunch.durationSec != null
-                          ? `${Math.floor(r.lunch.durationSec / 60)}m ${r.lunch.durationSec % 60}s`
-                          : `${r.lunch.durationMin} min`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {r.tea && (
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Coffee size={14} color={C.green} />
-                      <span className="text-[15px] font-medium">Tea</span>
-                    </div>
-                    <div className="text-[13px] text-[#8E8E93] flex items-center gap-2">
-                      <span>{fmtTime(r.tea.startAt)} – {fmtTime(r.tea.endAt)}</span>
-                      <span>•</span>
-                      <span className={r.tea.exceeded ? "text-[#FF3B30]" : ""}>
-                        {r.tea.durationSec != null
-                          ? `${Math.floor(r.tea.durationSec / 60)}m ${r.tea.durationSec % 60}s`
-                          : `${r.tea.durationMin} min`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
+        {records.map((r, idx) => (
+          <div key={idx} className="p-4 flex items-center justify-between">
+            <div>
+              <div className="text-[16px] font-semibold text-black">{r.name}</div>
+              <div className="text-[12px] text-[#8E8E93] mt-0.5">
+                Work: {fmtDuration(r.totals?.workingSec)} · Lunch: {fmtDuration(r.totals?.lunchSec)} · Tea: {fmtDuration(r.totals?.teaSec)}
               </div>
             </div>
+            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full bg-[#F2F2F7] text-black">
+              {r.state}
+            </span>
           </div>
         ))}
-      </Section>
-      <div className="h-24" />
+      </div>
     </div>
   );
 }
 
-// ------------------------ Settings ------------------------
+// ============================================================================
+// TAB 4: SETTINGS (AREAS, EMPLOYEES DIRECTORY, PREFERENCES)
+// ============================================================================
 function SettingsTab({ user, onLogout, refreshArea }) {
   const [settings, setSettings] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [areas, setAreas] = useState([]);
-  const [editingEmp, setEditingEmp] = useState(null);
   const [showAddEmp, setShowAddEmp] = useState(false);
-  const [showAreas, setShowAreas] = useState(false);
   const [hap, setHap] = useState(true);
   const [snd, setSnd] = useState(true);
 
-  useEffect(() => { setHap(getHaptics()); setSnd(getSounds()); }, []);
-
-  const loadAll = async () => {
-    const [s, e, a] = await Promise.all([
-      api('/settings'), api('/employees'), api('/areas'),
-    ]);
-    setSettings(s.settings); setEmployees(e.employees); setAreas(a.areas);
-  };
-  useEffect(() => { loadAll(); }, []);
-
-  const toggle = async (key) => {
-    const next = { ...settings, [key]: !settings[key] };
-    setSettings(next);
-    await api('/settings', { method: 'PATCH', body: { [key]: next[key] } });
-  };
+  useEffect(() => {
+    setHap(getHaptics());
+    setSnd(getSounds());
+    (async () => {
+      try {
+        const [s, e, a] = await Promise.all([
+          api('/settings'),
+          api('/employees'),
+          api('/areas'),
+        ]);
+        setSettings(s.settings);
+        setEmployees(e.employees || []);
+        setAreas(a.areas || []);
+      } catch (err) {
+        console.error(err);
+      }
+    })();
+  }, []);
 
   const switchArea = async (id) => {
+    fx.tap();
     setSettings({ ...settings, currentAreaId: id });
     await api('/settings', { method: 'PATCH', body: { currentAreaId: id } });
     refreshArea();
   };
 
-  if (!settings) return <div className="p-6 text-[#8E8E93]">Loading…</div>;
-
   return (
-    <div>
-      <LargeTitle title="Settings" />
+    <div className="pb-28">
+      <div className="px-5 pt-4 pb-1">
+        <span className="text-[13px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+          System
+        </span>
+        <h1 className="text-[34px] font-bold tracking-tight text-black mt-0.5">
+          Settings
+        </h1>
+      </div>
 
-      <Section header="Operations">
-        <ToggleRow label="Require Break Start Approval" value={settings.requireBreakStartApproval} onChange={() => toggle('requireBreakStartApproval')} />
-        <ToggleRow label="Require Break Return Approval" value={settings.requireBreakReturnApproval} onChange={() => toggle('requireBreakReturnApproval')} />
-        <ToggleRow label="Enable Break Time Monitoring" value={settings.enableBreakTimeMonitoring} onChange={() => toggle('enableBreakTimeMonitoring')} />
-      </Section>
-
-      <Section header="Employees">
-        {employees.map((e, i) => (
-          <Row key={e.id} onClick={() => setEditingEmp(e)} className={i === 0 ? '!border-t-0' : ''}>
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[13px] font-semibold" style={{ background: C.blue }}>
-              {e.name.split(' ').map(n => n[0]).slice(0, 2).join('')}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-[16px] text-[#1D1D1F] truncate">{e.name}</div>
-              <div className="text-[13px] text-[#8E8E93] truncate">{e.username}</div>
-            </div>
-            <ChevronRight size={18} className="text-[#C7C7CC]" />
-          </Row>
-        ))}
-        <Row onClick={() => setShowAddEmp(true)}>
-          <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: 'rgba(0,122,255,0.12)' }}>
-            <Plus size={18} color={C.blue} />
+      {/* Areas Section */}
+      <div className="mt-4 px-5 text-[13px] font-medium uppercase tracking-wider text-[#8E8E93]">
+        Work Areas
+      </div>
+      <div className="mx-4 mt-1.5 bg-white rounded-[14px] border border-[#E5E5EA] divide-y divide-[#E5E5EA] overflow-hidden">
+        {areas.map((a) => (
+          <div
+            key={a.id}
+            onClick={() => switchArea(a.id)}
+            className="px-4 py-3.5 flex items-center justify-between active:bg-[#F2F2F7] cursor-pointer"
+          >
+            <span className="text-[16px] text-black font-medium">{a.name}</span>
+            {settings?.currentAreaId === a.id && (
+              <Check size={18} className="text-[#007AFF] font-bold" />
+            )}
           </div>
-          <div className="flex-1 text-[16px] text-[#007AFF]">Add Employee</div>
-        </Row>
-      </Section>
-
-
-
-      <Section header="Areas">
-        {areas.map((a, i) => (
-          <Row key={a.id} onClick={() => switchArea(a.id)} className={i === 0 ? '!border-t-0' : ''}>
-            <div className="flex-1 text-[16px] text-[#1D1D1F]">{a.name}</div>
-            {settings.currentAreaId === a.id && <Check size={18} color={C.blue} />}
-          </Row>
         ))}
-        <Row onClick={() => setShowAreas(true)}>
-          <SettingsIcon size={18} className="text-[#8E8E93]" />
-          <div className="flex-1 text-[16px] text-[#007AFF]">Manage Areas</div>
-          <ChevronRight size={18} className="text-[#C7C7CC]" />
-        </Row>
-      </Section>
+      </div>
 
-      <Section header="Feedback">
-        <ToggleRow label="Haptic Vibration" value={hap} onChange={() => { const n = !hap; setHap(n); setHaptics(n); if (n) fx.success(); }} />
-        <ToggleRow label="Sound Effects" value={snd} onChange={() => { const n = !snd; setSnd(n); setSounds(n); if (n) fx.success(); }} />
-        <Row onClick={async () => { const p = await ensureNotifPermission(); alert('Browser notifications: ' + p); }}>
-          <Bell size={18} className="text-[#007AFF]" />
-          <div className="flex-1 text-[16px] text-[#007AFF]">Enable Browser Notifications</div>
-        </Row>
-      </Section>
-
-      <Section header="Notifications">
-        <ToggleRow label="Push Notifications" value={settings.pushNotifications ?? true} onChange={() => toggle('pushNotifications')} />
-        <ToggleRow label="Break Reminders" value={settings.breakReminder ?? true} onChange={() => toggle('breakReminder')} />
-        <ToggleRow label="Approval Notifications" value={settings.approvalNotifications ?? true} onChange={() => toggle('approvalNotifications')} />
-      </Section>
-
-      <Section header="History">
-        <Row onClick={async () => {
-          if (!confirm("Clear today's history? Completed breaks will be permanently deleted.")) return;
-          try {
-            const d = todayStr();
-            const r = await api(`/history?date=${d}`, { method: 'DELETE' });
-            fx.success();
-            alert(`Deleted ${r.deleted} records`);
-          } catch (e) { fx.error(); alert(e.message); }
-        }}>
-          <Eraser size={18} className="text-[#FF3B30]" />
-          <div className="flex-1 text-[16px] text-[#FF3B30]">Clear Today's History</div>
-        </Row>
-        <Row onClick={async () => {
-          if (!confirm('Clear ALL history for this area? This cannot be undone.')) return;
-          try {
-            const r = await api(`/history?all=1`, { method: 'DELETE' });
-            fx.success();
-            alert(`Deleted ${r.deleted} records`);
-          } catch (e) { fx.error(); alert(e.message); }
-        }}>
-          <Trash2 size={18} className="text-[#FF3B30]" />
-          <div className="flex-1 text-[16px] text-[#FF3B30]">Clear All History (Area)</div>
-        </Row>
-      </Section>
-
-      <Section header="Organization">
-        <EditRow label="Organization" value={settings.organizationName} onSave={async (v) => { await api('/settings', { method: 'PATCH', body: { organizationName: v } }); loadAll(); }} />
-        <EditRow label="Supervisor" value={settings.supervisorName} onSave={async (v) => { await api('/settings', { method: 'PATCH', body: { supervisorName: v } }); loadAll(); }} />
-      </Section>
-
-      <Section header="About">
-        <Row>
-          <span className="flex-1 text-[16px]">Version</span>
-          <span className="text-[#8E8E93]">1.0.0</span>
-        </Row>
-
-        <Row
-          onClick={() =>
-            window.location.href =
-            "mailto:support@shiftops.app?subject=ShiftOps%20Bug%20Report&body=Device:%0ABrowser:%0AVersion:%201.0.0%0A%0ADescribe%20the%20issue:%0A%0ASteps%20to%20reproduce:%0A%0AExpected%20result:%0A%0AActual%20result:"
-          }
-        >
-          <span className="flex-1 text-[16px]">Report a Bug</span>
-          <ChevronRight size={18} className="text-[#C7C7CC]" />
-        </Row>
-
-        {/*<Row onClick={() => window.location.href = "/privacy"}>
-    <span className="flex-1 text-[16px]">Privacy Policy</span>
-    <ChevronRight size={18} className="text-[#C7C7CC]" />
-  </Row>*/}
-      </Section>
-
-      <div className="mx-4 mt-6">
+      {/* Employee Directory Section */}
+      <div className="mt-5 px-5 text-[13px] font-medium uppercase tracking-wider text-[#8E8E93]">
+        Employees ({employees.length})
+      </div>
+      <div className="mx-4 mt-1.5 bg-white rounded-[14px] border border-[#E5E5EA] divide-y divide-[#E5E5EA] overflow-hidden">
+        {employees.map((e) => (
+          <div key={e.id} className="px-4 py-3 flex items-center justify-between">
+            <div>
+              <div className="text-[16px] font-medium text-black">{e.name}</div>
+              <div className="text-[13px] text-[#8E8E93]">@{e.username}</div>
+            </div>
+          </div>
+        ))}
         <button
-          onClick={() => {
-            const confirmed = window.confirm(
-              "Are you sure you want to log out?"
-            );
-
-            if (!confirmed) return;
-
-            onLogout();
-          }}
-          className="w-full bg-white rounded-2xl py-3.5 text-[17px] font-semibold text-[#FF3B30] flex items-center justify-center gap-2"
+          onClick={() => setShowAddEmp(true)}
+          className="w-full px-4 py-3.5 text-left text-[16px] font-semibold text-[#007AFF] active:bg-[#F2F2F7]"
         >
-          <LogOut size={18} />
-          Log Out
+          + Add Employee
         </button>
       </div>
 
-      <div className="h-24" />
+      {/* Preferences Section */}
+      <div className="mt-5 px-5 text-[13px] font-medium uppercase tracking-wider text-[#8E8E93]">
+        Preferences
+      </div>
+      <div className="mx-4 mt-1.5 bg-white rounded-[14px] border border-[#E5E5EA] divide-y divide-[#E5E5EA] overflow-hidden">
+        <div className="px-4 py-3.5 flex items-center justify-between">
+          <span className="text-[16px] text-black">Haptic Feedback</span>
+          <input
+            type="checkbox"
+            checked={hap}
+            onChange={(e) => {
+              const val = e.target.checked;
+              setHap(val);
+              setHaptics(val);
+              if (val) fx.success();
+            }}
+            className="w-5 h-5 accent-[#007AFF]"
+          />
+        </div>
+        <div className="px-4 py-3.5 flex items-center justify-between">
+          <span className="text-[16px] text-black">Sound Effects</span>
+          <input
+            type="checkbox"
+            checked={snd}
+            onChange={(e) => {
+              const val = e.target.checked;
+              setSnd(val);
+              setSounds(val);
+              if (val) fx.success();
+            }}
+            className="w-5 h-5 accent-[#007AFF]"
+          />
+        </div>
+      </div>
 
-      {editingEmp && <EmployeeEdit emp={editingEmp} onClose={() => { setEditingEmp(null); loadAll(); }} />}
-      {showAddEmp && <EmployeeEdit onClose={() => { setShowAddEmp(false); loadAll(); }} />}
-      {showAreas && <AreasSheet areas={areas} currentId={settings.currentAreaId} onClose={() => { setShowAreas(false); loadAll(); refreshArea(); }} />}
+      {/* Sign Out */}
+      <div className="mx-4 mt-6">
+        <button
+          onClick={onLogout}
+          className="w-full py-3.5 bg-white text-[#FF3B30] rounded-[14px] border border-[#E5E5EA] text-[16px] font-semibold active:bg-[#F2F2F7]"
+        >
+          Sign Out (@{user.username})
+        </button>
+      </div>
+
+      {showAddEmp && (
+        <AddEmployeeModal
+          onClose={() => setShowAddEmp(false)}
+          onAdded={async () => {
+            const e = await api('/employees');
+            setEmployees(e.employees || []);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function ToggleRow({ label, value, onChange }) {
-  return (
-    <Row>
-      <div className="flex-1 text-[16px] text-[#1D1D1F]">{label}</div>
-      <button onClick={onChange}
-        className="w-[51px] h-[31px] rounded-full relative transition"
-        style={{ background: value ? C.green : '#E5E5EA' }}>
-        <span className="absolute top-[2px] left-[2px] w-[27px] h-[27px] bg-white rounded-full transition shadow"
-          style={{ transform: value ? 'translateX(20px)' : 'translateX(0)' }} />
-      </button>
-    </Row>
-  );
-}
+function AddEmployeeModal({ onClose, onAdded }) {
+  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
 
-function EditRow({ label, value, onSave }) {
-  const [v, setV] = useState(value);
-  const [editing, setEditing] = useState(false);
-  useEffect(() => setV(value), [value]);
-  return (
-    <Row>
-      <div className="flex-1 text-[16px] text-[#1D1D1F]">{label}</div>
-      {editing ? (
-        <>
-          <input value={v} onChange={(e) => setV(e.target.value)}
-            className="text-[16px] text-right outline-none bg-transparent text-[#8E8E93] w-40" />
-          <button onClick={async () => { await onSave(v); setEditing(false); }} className="text-[15px] font-semibold text-[#007AFF]">Save</button>
-        </>
-      ) : (
-        <button onClick={() => setEditing(true)} className="text-[16px] text-[#8E8E93]">{value || 'Set'}</button>
-      )}
-    </Row>
-  );
-}
-
-function EmployeeEdit({ emp, onClose }) {
-  const isNew = !emp;
-  const [f, setF] = useState({
-    name: emp?.name || '',
-    username: emp?.username || '',
-    role: emp?.role || 'employee',
-  });
-  const [busy, setBusy] = useState(false);
-
-  const save = async () => {
-    if (!f.name || !f.username) {
-      alert('Name and Username are required');
+  const submit = async () => {
+    if (!name.trim() || !username.trim()) {
+      alert('Name and username required');
       return;
     }
-    setBusy(true);
     try {
-      if (isNew) {
-        await api('/employees', { method: 'POST', body: f });
-      } else {
-        await api(`/employees/${emp.id}`, { method: 'PATCH', body: f });
-      }
+      await api('/employees', { method: 'POST', body: { name, username } });
+      onAdded();
       onClose();
-    } catch (e) { alert(e.message); }
-    finally { setBusy(false); }
-  };
-
-  const remove = async () => {
-    if (!confirm(`Delete ${emp.name}? This cannot be undone.`)) return;
-    await api(`/employees/${emp.id}`, { method: 'DELETE' });
-    onClose();
+    } catch (err) {
+      alert(err.message);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-end" onClick={onClose}>
-      <div className="w-full bg-white rounded-t-3xl max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="p-4 flex items-center justify-between border-b" style={{ borderColor: C.sep }}>
-          <button onClick={onClose} className="text-[17px] text-[#007AFF]">Cancel</button>
-          <div className="text-[17px] font-semibold">{isNew ? 'New Employee' : 'Edit Employee'}</div>
-          <button onClick={save} disabled={busy} className="text-[17px] font-semibold text-[#007AFF] disabled:opacity-50">Save</button>
-        </div>
-        <div className="p-4 space-y-3">
-          <FieldGroup>
-            <Field
-              label="Name"
-              value={f.name}
-              onChange={(v) => setF({ ...f, name: v })}
-            />
-
-            <Field
-              label="Username"
-              value={f.username}
-              onChange={(v) =>
-                setF({
-                  ...f,
-                  username: v,
-                })
-              }
-            />
-          </FieldGroup>
-          <FieldGroup>
-            <div className="px-4 py-3 flex items-center gap-3 border-t">
-              <div className="text-[15px] text-[#8E8E93] w-24">
-                Role
-              </div>
-
-              <select
-                value={f.role}
-                onChange={(e) =>
-                  setF({
-                    ...f,
-                    role: e.target.value,
-                  })
-                }
-                className="flex-1 bg-transparent outline-none text-[16px]"
-              >
-                <option value="employee">Employee</option>
-                <option value="supervisor">Supervisor</option>
-              </select>
-            </div>
-          </FieldGroup>
-          {!isNew && (
-            <>
-              <button onClick={remove} className="w-full bg-white rounded-2xl py-3 text-[16px] font-medium text-[#FF3B30] flex items-center justify-center gap-2">
-                <Trash2 size={16} /> Delete Employee
-              </button>
-            </>
-          )}
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-xs bg-white rounded-[16px] p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 className="text-[18px] font-bold text-black mb-3">Add Employee</h3>
+        <input
+          type="text"
+          placeholder="Full name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="w-full p-2.5 bg-[#F2F2F7] rounded-[10px] text-[15px] outline-none mb-2"
+        />
+        <input
+          type="text"
+          placeholder="Username / Code"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          className="w-full p-2.5 bg-[#F2F2F7] rounded-[10px] text-[15px] outline-none mb-4"
+        />
+        <div className="flex gap-2">
+          <button
+            onClick={onClose}
+            className="flex-1 py-2.5 bg-[#F2F2F7] text-[#8E8E93] rounded-[10px] text-[15px] font-medium"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={submit}
+            className="flex-1 py-2.5 bg-[#007AFF] text-white rounded-[10px] text-[15px] font-semibold"
+          >
+            Add
+          </button>
         </div>
       </div>
     </div>
   );
 }
 
-function FieldGroup({ children }) {
-  return (
-    <div className="bg-white rounded-2xl overflow-hidden" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-      {children}
-    </div>
-  );
-}
-
-function Field({ label, value, onChange, type = 'text' }) {
-  return (
-    <div className="px-4 py-3 flex items-center gap-3" style={{ borderTop: '1px solid rgba(0,0,0,0.06)' }}>
-      <div className="text-[15px] text-[#8E8E93] w-24">{label}</div>
-      <input type={type} value={value} onChange={(e) => onChange(e.target.value)}
-        className="flex-1 bg-transparent outline-none text-[16px] text-[#1D1D1F]" />
-    </div>
-  );
-}
-
-function AreasSheet({ areas, currentId, onClose }) {
-  const [list, setList] = useState(areas);
-  const [newName, setNewName] = useState('');
-
-  const add = async () => {
-    if (!newName.trim()) return;
-    const r = await api('/areas', { method: 'POST', body: { name: newName.trim() } });
-    setList([...list, r]);
-    setNewName('');
-  };
-  const rename = async (a) => {
-    const n = prompt('Rename area', a.name);
-    if (!n) return;
-    await api(`/areas/${a.id}`, { method: 'PATCH', body: { name: n } });
-    setList(list.map(x => x.id === a.id ? { ...x, name: n } : x));
-  };
-  const del = async (a) => {
-    if (!confirm(`Delete area "${a.name}"?`)) return;
-    try {
-      await api(`/areas/${a.id}`, { method: 'DELETE' });
-      setList(list.filter(x => x.id !== a.id));
-    } catch (e) { alert(e.message); }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-end" onClick={onClose}>
-      <div className="w-full bg-white rounded-t-3xl max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="p-4 flex items-center justify-between border-b" style={{ borderColor: C.sep }}>
-          <button onClick={onClose} className="text-[17px] text-[#007AFF]">Done</button>
-          <div className="text-[17px] font-semibold">Manage Areas</div>
-          <div className="w-16" />
-        </div>
-        <div className="p-4">
-          <FieldGroup>
-            {list.map((a, i) => (
-              <div key={a.id} className="px-4 py-3 flex items-center gap-3" style={{ borderTop: i > 0 ? `1px solid ${C.sep}` : undefined }}>
-                <div className="flex-1 text-[16px] text-[#1D1D1F]">{a.name} {currentId === a.id && <span className="text-[13px] text-[#8E8E93]">(current)</span>}</div>
-                <button onClick={() => rename(a)} className="text-[#007AFF] p-1"><Pencil size={16} /></button>
-                <button onClick={() => del(a)} className="text-[#FF3B30] p-1"><Trash2 size={16} /></button>
-              </div>
-            ))}
-          </FieldGroup>
-          <div className="mt-3 flex gap-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New area name"
-              className="flex-1 bg-white rounded-xl px-4 py-3 text-[16px] outline-none" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }} />
-            <button onClick={add} className="rounded-xl px-4 py-3 text-white font-semibold text-[16px]" style={{ background: C.blue }}>Add</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ------------------------ Supervisor Shell ------------------------
+// ============================================================================
+// MAIN SUPERVISOR ROOT & NATIVE APPLE BOTTOM TAB BAR
+// ============================================================================
 export default function Supervisor({ user, onLogout }) {
-  const [tab, setTab] = useState('dashboard');
-  const [areaName, setAreaName] = useState('');
-  const [areaId, setAreaId] = useState('');
-  const [tick, setTick] = useState(0);
+  const [tab, setTab] = useState('today');
+  const [currentAreaId, setCurrentAreaId] = useState(null);
+  const [areas, setAreas] = useState([]);
 
-  const loadArea = async () => {
-    const [{ settings }, { areas }] = await Promise.all([api('/settings'), api('/areas')]);
-    setAreaId(settings.currentAreaId);
-    const a = areas.find(x => x.id === settings.currentAreaId);
-    setAreaName(a?.name || '');
+  const refreshArea = async () => {
+    try {
+      const [s, a] = await Promise.all([api('/settings'), api('/areas')]);
+      setAreas(a.areas || []);
+      setCurrentAreaId(s.settings?.currentAreaId || (a.areas[0]?.id ?? null));
+    } catch (e) {
+      console.error(e);
+    }
   };
-  useEffect(() => { loadArea(); }, [tick]);
+
+  useEffect(() => {
+    refreshArea();
+  }, []);
+
+  const navItems = [
+    { id: 'today', label: 'Today', icon: Clock },
+    { id: 'roster', label: 'Roster', icon: Calendar },
+    { id: 'history', label: 'History', icon: HistoryIcon },
+    { id: 'settings', label: 'Settings', icon: SettingsIcon },
+  ];
 
   return (
-    <div className="min-h-screen pb-20" style={{ background: C.bg }}>
-      <div className="max-w-2xl mx-auto">
-        {tab === 'dashboard' && <DashboardTab areaName={areaName} />}
-        {tab === 'roster' && <RosterTab areaId={areaId} />}
-        {tab === 'history' && <HistoryTab areaId={areaId} />}
-        {tab === 'settings' && <SettingsTab user={user} onLogout={onLogout} refreshArea={() => setTick(t => t + 1)} />}
-      </div>
-      <BottomNav tab={tab} setTab={setTab} items={[
-        { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-        { key: 'roster', label: 'Roster', icon: CalendarDays },
-        { key: 'history', label: 'History', icon: History },
-        { key: 'settings', label: 'Settings', icon: SettingsIcon },
-      ]} />
-    </div>
-  );
-}
-export function BottomNav({ tab, setTab, items }) {
-  return (
-    <div className="fixed bottom-0 inset-x-0 bg-white/90 backdrop-blur-xl border-t" style={{ borderColor: C.sep, paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="max-w-2xl mx-auto flex">
-        {items.map(it => {
-          const Icon = it.icon;
-          const active = tab === it.key;
-          return (
-            <button key={it.key} onClick={() => { fx.tap(); setTab(it.key); }}
-              className="flex-1 py-2 flex flex-col items-center gap-0.5 active:opacity-60 transition">
-              <Icon size={24} color={active ? C.blue : C.muted} strokeWidth={active ? 2.4 : 2} />
-              <span className="text-[10px] font-medium" style={{ color: active ? C.blue : C.muted }}>{it.label}</span>
-            </button>
-          );
-        })}
+    <div className="min-h-screen bg-[#F2F2F7] flex justify-center">
+      <div className="w-full max-w-[440px] min-h-screen bg-[#F2F2F7] relative flex flex-col">
+        <main className="flex-1 overflow-x-hidden">
+          {tab === 'today' && (
+            <TodayTab
+              currentAreaId={currentAreaId}
+              areas={areas}
+              onSwitchArea={(id) => setCurrentAreaId(id)}
+            />
+          )}
+          {tab === 'roster' && <RosterTab areaId={currentAreaId} />}
+          {tab === 'history' && <HistoryTab areaId={currentAreaId} />}
+          {tab === 'settings' && (
+            <SettingsTab
+              user={user}
+              onLogout={onLogout}
+              refreshArea={refreshArea}
+            />
+          )}
+        </main>
+
+        {/* NATIVE iOS 100% TAB BAR */}
+        <nav
+          className="fixed bottom-0 w-full max-w-[440px] bg-[#F9F9F9]/85 backdrop-blur-xl border-t border-[#3C3C43]/20 z-40 px-3 py-1 flex justify-around items-center"
+          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 8px), 8px)' }}
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  fx.tap();
+                  setTab(item.id);
+                }}
+                className={`flex-1 flex flex-col items-center justify-center py-1 select-none transition-colors ${
+                  active ? 'text-[#007AFF]' : 'text-[#8E8E93]'
+                }`}
+              >
+                <Icon size={22} strokeWidth={active ? 2.5 : 1.8} />
+                <span className="text-[10px] font-medium tracking-tight mt-0.5">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

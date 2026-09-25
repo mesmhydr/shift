@@ -1,677 +1,807 @@
-  import { NextResponse } from 'next/server';
-  import { v4 as uuidv4 } from 'uuid';
-  import { getDb } from '@/lib/shiftops/db';
-  import { newToken, getUserFromRequest } from '@/lib/shiftops/auth';
-  import { todayStr } from "@/lib/date";
-  import { londonNow } from "@/lib/date";
+import { NextResponse } from 'next/server';
+import { v4 as uuidv4 } from 'uuid';
+import { getDb } from '@/lib/shiftops/db';
+import { newToken, getUserFromRequest } from '@/lib/shiftops/auth';
+import { todayStr, londonNow } from '@/lib/date';
 
-  export const runtime = 'nodejs';
-  export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-  const BREAK_DURATIONS = { lunch: 30, tea: 15 }; // minutes
+function json(data, status = 200) {
+  return NextResponse.json(data, { status });
+}
 
-  function json(data, status = 200) {
-    return NextResponse.json(data, { status });
+async function ensureSeed() {
+  const db = await getDb();
+  const existing = await db.collection('users').findOne({ role: 'supervisor' });
+  if (existing) {
+    if (!existing.username) {
+      await db.collection('users').updateOne(
+        { id: existing.id },
+        { $set: { username: 'admin' }, $unset: { employeeId: '', password: '' } }
+      );
+    }
+    return { seeded: false };
   }
 
-  async function ensureSeed() {
-    const db = await getDb();
-    const existing = await db.collection('users').findOne({ role: 'supervisor' });
-    if (existing) {
-      if (!existing.username) {
-        await db.collection('users').updateOne(
-          { id: existing.id },
-          { $set: { username: 'admin' }, $unset: { employeeId: "", password: "" } }
-        );
-      }
-      return { seeded: false };
-    }
+  const areaId = uuidv4();
+  await db.collection('areas').insertOne({ id: areaId, name: 'Lobby', createdAt: new Date() });
 
-    const areaId = uuidv4();
-    await db.collection('areas').insertOne({ id: areaId, name: 'Lobby', createdAt: new Date() });
+  const supervisorId = uuidv4();
+  await db.collection('users').insertOne({
+    id: supervisorId,
+    username: 'admin',
+    name: 'Supervisor',
+    role: 'supervisor',
+    createdAt: new Date(),
+  });
 
-    const supervisorId = uuidv4();
-    await db.collection("users").insertOne({
-      id: supervisorId,
-      username: "admin",
-      name: "Supervisor",
-      role: "supervisor",
-      createdAt: new Date(),
-    });
+  await db.collection('settings').insertOne({
+    id: 'global',
+    organizationName: 'ShiftOps Ops Center',
+    supervisorName: 'Supervisor',
+    currentAreaId: areaId,
+    hapticsEnabled: true,
+    soundEffectsEnabled: true,
+    defaultLessonDuration: 60,
+  });
 
-    // Settings
-    await db.collection('settings').insertOne({
+  return { seeded: true };
+}
+
+async function getSettings() {
+  const db = await getDb();
+  let s = await db.collection('settings').findOne({ id: 'global' });
+  if (!s) {
+    const area = await db.collection('areas').findOne({});
+    s = {
       id: 'global',
-      requireBreakStartApproval: true,
-      requireBreakReturnApproval: false,
-      enableBreakTimeMonitoring: true,
       organizationName: 'ShiftOps Ops Center',
-      supervisorName: 'Hyder',
-      currentAreaId: areaId,
-      pushNotifications: true,
-      breakReminder: true,
-      approvalNotifications: true,
-    });
-
-    return { seeded: true };
+      supervisorName: 'Supervisor',
+      currentAreaId: area?.id || null,
+      hapticsEnabled: true,
+      soundEffectsEnabled: true,
+      defaultLessonDuration: 60,
+    };
+    await db.collection('settings').insertOne(s);
   }
+  return s;
+}
 
-  async function getSettings() {
-    const db = await getDb();
-    let s = await db.collection('settings').findOne({ id: 'global' });
-    if (!s) {
-      const area = await db.collection('areas').findOne({});
-      s = {
-        id: 'global',
-        requireBreakStartApproval: true,
-        requireBreakReturnApproval: false,
-        enableBreakTimeMonitoring: true,
-        organizationName: 'ShiftOps',
-        supervisorName: 'Supervisor',
-        currentAreaId: area?.id || null,
-      };
-      await db.collection('settings').insertOne(s);
+// -------------------------------------------------------------
+// EVENT SOURCING: Replay daily events to compute state & metrics
+// -------------------------------------------------------------
+export async function computeDailyState(employeeId, areaId, date) {
+  const db = await getDb();
+  const events = await db.collection('daily_events')
+    .find({ employeeId, date })
+    .sort({ timestamp: 1, createdAt: 1 })
+    .toArray();
+
+  let state = 'NOT_LOGGED_IN';
+  let loginTime = null;
+  let logoutTime = null;
+  let earlyLeaveTime = null;
+  let earlyLeaveReason = null;
+  let currentSessionStart = null;
+  let currentExpectedDurationMin = null;
+
+  let totalLunchSec = 0;
+  let totalTeaSec = 0;
+  let totalLessonSec = 0;
+  let correctionCount = 0;
+
+  let lunchStart = null;
+  let teaStart = null;
+  let lessonStart = null;
+  let lessonExpectedMin = null;
+
+  const lunchRecords = [];
+  const teaRecords = [];
+  const lessonRecords = [];
+
+  for (const ev of events) {
+    const ts = new Date(ev.timestamp);
+    switch (ev.eventType) {
+      case 'LOGIN':
+        state = 'WORKING';
+        loginTime = ts;
+        currentSessionStart = ts;
+        break;
+
+      case 'LOGIN_UNDO':
+        state = 'NOT_LOGGED_IN';
+        loginTime = null;
+        currentSessionStart = null;
+        correctionCount++;
+        break;
+
+      case 'LUNCH_START':
+        state = 'LUNCH';
+        lunchStart = ts;
+        currentSessionStart = ts;
+        break;
+
+      case 'LUNCH_END':
+        state = 'WORKING';
+        if (lunchStart) {
+          const durSec = Math.max(0, Math.floor((ts.getTime() - lunchStart.getTime()) / 1000));
+          totalLunchSec += durSec;
+          lunchRecords.push({ startAt: lunchStart, endAt: ts, durationSec: durSec, durationMin: Math.floor(durSec / 60) });
+        }
+        lunchStart = null;
+        currentSessionStart = ts;
+        break;
+
+      case 'LUNCH_UNDO':
+        state = 'WORKING';
+        lunchStart = null;
+        currentSessionStart = loginTime || ts;
+        correctionCount++;
+        break;
+
+      case 'TEA_START':
+        state = 'TEA';
+        teaStart = ts;
+        currentSessionStart = ts;
+        break;
+
+      case 'TEA_END':
+        state = 'WORKING';
+        if (teaStart) {
+          const durSec = Math.max(0, Math.floor((ts.getTime() - teaStart.getTime()) / 1000));
+          totalTeaSec += durSec;
+          teaRecords.push({ startAt: teaStart, endAt: ts, durationSec: durSec, durationMin: Math.floor(durSec / 60) });
+        }
+        teaStart = null;
+        currentSessionStart = ts;
+        break;
+
+      case 'TEA_UNDO':
+        state = 'WORKING';
+        teaStart = null;
+        currentSessionStart = loginTime || ts;
+        correctionCount++;
+        break;
+
+      case 'LESSON_START':
+        state = 'LESSON';
+        lessonStart = ts;
+        lessonExpectedMin = ev.payload?.expectedDurationMin || 60;
+        currentExpectedDurationMin = lessonExpectedMin;
+        currentSessionStart = ts;
+        break;
+
+      case 'LESSON_END':
+        state = 'WORKING';
+        if (lessonStart) {
+          const durSec = Math.max(0, Math.floor((ts.getTime() - lessonStart.getTime()) / 1000));
+          totalLessonSec += durSec;
+          lessonRecords.push({
+            startAt: lessonStart,
+            endAt: ts,
+            durationSec: durSec,
+            durationMin: Math.floor(durSec / 60),
+            expectedDurationMin: lessonExpectedMin || 60,
+          });
+        }
+        lessonStart = null;
+        lessonExpectedMin = null;
+        currentExpectedDurationMin = null;
+        currentSessionStart = ts;
+        break;
+
+      case 'LESSON_UNDO':
+        state = 'WORKING';
+        lessonStart = null;
+        lessonExpectedMin = null;
+        currentExpectedDurationMin = null;
+        currentSessionStart = loginTime || ts;
+        correctionCount++;
+        break;
+
+      case 'EARLY_LEAVE':
+        state = 'LEFT_EARLY';
+        earlyLeaveTime = ts;
+        earlyLeaveReason = ev.payload?.reason || 'Early departure';
+        currentSessionStart = ts;
+        break;
+
+      case 'EARLY_LEAVE_UNDO':
+        state = 'WORKING';
+        earlyLeaveTime = null;
+        earlyLeaveReason = null;
+        currentSessionStart = loginTime || ts;
+        correctionCount++;
+        break;
+
+      case 'LOGOUT':
+        state = 'LOGGED_OUT';
+        logoutTime = ts;
+        currentSessionStart = ts;
+        break;
+
+      case 'LOGOUT_UNDO':
+        state = 'WORKING';
+        logoutTime = null;
+        currentSessionStart = loginTime || ts;
+        correctionCount++;
+        break;
     }
-    return s;
   }
 
-  async function notify(userId, title, body, meta = {}) {
-    const db = await getDb();
-    await db.collection('notifications').insertOne({
-      id: uuidv4(),
-      userId,
-      title,
-      body,
-      meta,
-      read: false,
+  // Calculate live working time
+  let totalWorkingSec = 0;
+  if (loginTime) {
+    const endPoint = logoutTime || earlyLeaveTime || new Date();
+    const elapsedGrossSec = Math.max(0, Math.floor((endPoint.getTime() - loginTime.getTime()) / 1000));
+    let totalAwaySec = totalLunchSec + totalTeaSec + totalLessonSec;
+    if (state === 'LUNCH' && lunchStart) {
+      totalAwaySec += Math.max(0, Math.floor((endPoint.getTime() - lunchStart.getTime()) / 1000));
+    } else if (state === 'TEA' && teaStart) {
+      totalAwaySec += Math.max(0, Math.floor((endPoint.getTime() - teaStart.getTime()) / 1000));
+    } else if (state === 'LESSON' && lessonStart) {
+      totalAwaySec += Math.max(0, Math.floor((endPoint.getTime() - lessonStart.getTime()) / 1000));
+    }
+    totalWorkingSec = Math.max(0, elapsedGrossSec - totalAwaySec);
+  }
+
+  return {
+    state,
+    loginTime,
+    logoutTime,
+    earlyLeaveTime,
+    earlyLeaveReason,
+    currentSessionStart,
+    currentExpectedDurationMin,
+    totalWorkingSec,
+    totalLunchSec,
+    totalTeaSec,
+    totalLessonSec,
+    totalAwaySec: totalLunchSec + totalTeaSec + totalLessonSec,
+    correctionCount,
+    lunchRecords,
+    teaRecords,
+    lessonRecords,
+    eventsCount: events.length,
+    activeLunch: state === 'LUNCH',
+    activeTea: state === 'TEA',
+    activeLesson: state === 'LESSON',
+  };
+}
+
+async function handle(request, params, method) {
+  await ensureSeed();
+  const parts = params.path || [];
+  const p0 = parts[0];
+  const p1 = parts[1];
+  const p2 = parts[2];
+  const url = new URL(request.url);
+  const q = Object.fromEntries(url.searchParams);
+  let body = {};
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
+    try { body = await request.json(); } catch { body = {}; }
+  }
+  const db = await getDb();
+
+  // ---------- PUBLIC ----------
+  if (p0 === 'ping' && method === 'GET') return json({ ok: true, ts: Date.now() });
+
+  if (p0 === 'seed' && method === 'POST') {
+    const r = await ensureSeed();
+    return json(r);
+  }
+
+  // ---------- AUTH ----------
+  if (p0 === 'auth' && p1 === 'login' && method === 'POST') {
+    const { username } = body;
+    if (!username) return json({ error: 'Username required' }, 400);
+
+    const cleanUsername = String(username).trim().toLowerCase();
+    const user = await db.collection('users').findOne({ username: cleanUsername });
+
+    if (!user) {
+      return json({ error: 'User not found' }, 404);
+    }
+
+    if (user.role !== 'supervisor') {
+      return json({ error: 'ShiftOps is for supervisors and administrators only. Employees are managed by supervisors.' }, 403);
+    }
+
+    const token = newToken();
+    await db.collection('sessions').insertOne({
+      token,
+      userId: user.id,
       createdAt: new Date(),
     });
+
+    return json({
+      token,
+      user: {
+        ...user,
+        _id: undefined,
+      },
+    });
   }
 
-  async function notifySupervisors(title, body, meta = {}) {
-    const db = await getDb();
-    const sups = await db.collection('users').find({ role: 'supervisor' }).toArray();
-    for (const s of sups) await notify(s.id, title, body, meta);
+  // Authenticated requests
+  const me = await getUserFromRequest(request);
+  if (!me) return json({ error: 'Unauthorized' }, 401);
+  if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
+
+  if (p0 === 'auth' && p1 === 'me' && method === 'GET') {
+    return json({ user: { ...me, _id: undefined } });
   }
 
-  async function computeEmployeeStatus(employeeId, areaId, date) {
-    const db = await getDb();
-    // Consider ALL sessions for this employee today (any area) so switching areas
-    // doesn't allow duplicate breaks.
-    const sessions = await db.collection('break_sessions')
-      .find({ employeeId, date })
-      .toArray();
-
-    // Pick the "authoritative" session per type: prefer non-rejected; among those,
-    // prefer active states over completed.
-    const pickForType = (type) => {
-      const list = sessions.filter(s => s.type === type);
-      if (list.length === 0) return null;
-      const nonRejected = list.filter(s => s.status !== 'rejected');
-      if (nonRejected.length > 0) {
-        const prio = { active: 0, pending: 1, pending_return: 2, completed: 3 };
-        nonRejected.sort((a, b) => (prio[a.status] ?? 99) - (prio[b.status] ?? 99));
-        return nonRejected[0];
-      }
-      return null; // all rejected => treat as not taken
-    };
-
-    const lunch = pickForType('lunch');
-    const tea = pickForType('tea');
-
-    const active = sessions.find(s => ['pending', 'active', 'pending_return'].includes(s.status));
-
-    let currentStatus = 'Working';
-    if (active) {
-      if (active.status === 'pending') currentStatus = 'Pending Approval';
-      else if (active.status === 'active') currentStatus = 'On Break';
-      else if (active.status === 'pending_return') currentStatus = 'Pending Return';
-    }
-
-    const summarize = (s) => {
-      if (!s) return { status: 'Not Taken' };
-      if (s.status === 'completed') return { status: 'Completed', durationMin: s.durationMin, durationSec: s.durationSec, startAt: s.startAt, endAt: s.endAt };
-      if (s.status === 'rejected') return { status: 'Not Taken' };
-      if (s.status === 'pending') return { status: 'Pending', sessionId: s.id, type: s.type };
-      if (s.status === 'active') return { status: 'Running', sessionId: s.id, startAt: s.startAt, type: s.type };
-      if (s.status === 'pending_return') return { status: 'Pending Return', sessionId: s.id, startAt: s.startAt, type: s.type };
-      return { status: 'Not Taken' };
-    };
-
-    return {
-      currentStatus,
-      lunch: summarize(lunch),
-      tea: summarize(tea),
-      activeSession: active || null,
-    };
+  if (p0 === 'auth' && p1 === 'logout' && method === 'POST') {
+    const auth = request.headers.get('authorization');
+    const token = auth?.replace(/^Bearer\s+/i, '').trim();
+    if (token) await db.collection('sessions').deleteOne({ token });
+    return json({ ok: true });
   }
 
-  async function handle(request, params, method) {
-    await ensureSeed();
-    const parts = (params.path || []);
-    const p0 = parts[0];
-    const p1 = parts[1];
-    const p2 = parts[2];
-    const url = new URL(request.url);
-    const q = Object.fromEntries(url.searchParams);
-    let body = {};
-    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
-      try { body = await request.json(); } catch { body = {}; }
+  // ---------- SETTINGS ----------
+  if (p0 === 'settings' && method === 'GET') {
+    const s = await getSettings();
+    return json({ settings: s });
+  }
+  if (p0 === 'settings' && method === 'PATCH') {
+    await db.collection('settings').updateOne({ id: 'global' }, { $set: body }, { upsert: true });
+    const s = await getSettings();
+    return json({ settings: s });
+  }
+
+  // ---------- AREAS ----------
+  if (p0 === 'areas' && method === 'GET') {
+    const areas = await db.collection('areas').find({}).toArray();
+    return json({ areas: areas.map(a => ({ id: a.id, name: a.name })) });
+  }
+  if (p0 === 'areas' && !p1 && method === 'POST') {
+    const id = uuidv4();
+    await db.collection('areas').insertOne({ id, name: body.name || 'New Area', createdAt: new Date() });
+    return json({ id, name: body.name || 'New Area' });
+  }
+  if (p0 === 'areas' && p1 && method === 'PATCH') {
+    await db.collection('areas').updateOne({ id: p1 }, { $set: { name: body.name } });
+    return json({ ok: true });
+  }
+  if (p0 === 'areas' && p1 && method === 'DELETE') {
+    const count = await db.collection('areas').countDocuments({});
+    if (count <= 1) return json({ error: 'Cannot delete the last area' }, 400);
+    await db.collection('areas').deleteOne({ id: p1 });
+    return json({ ok: true });
+  }
+
+  // ---------- EMPLOYEES DIRECTORY ----------
+  if (p0 === 'employees' && method === 'GET') {
+    const emps = await db.collection('users').find({ role: 'employee' }).sort({ name: 1 }).toArray();
+    return json({
+      employees: emps.map(e => ({
+        id: e.id,
+        name: e.name,
+        username: e.username || '',
+        role: e.role,
+        shift: e.shift || 'Standard',
+      })),
+    });
+  }
+  if (p0 === 'employees' && !p1 && method === 'POST') {
+    const { name, username, shift } = body;
+    if (!name || !username) {
+      return json({ error: 'Name and Username required' }, 400);
     }
-    const db = await getDb();
-
-    // ---------- PUBLIC ----------
-    if (p0 === 'ping' && method === 'GET') return json({ ok: true, ts: Date.now() });
-
-    if (p0 === 'seed' && method === 'POST') {
-      const r = await ensureSeed();
-      return json(r);
+    const cleanUsername = String(username).trim().toLowerCase();
+    const existing = await db.collection('users').findOne({ username: cleanUsername });
+    if (existing) {
+      return json({ error: 'Username already exists' }, 400);
     }
-
-    // ---------- AUTH ----------
-    // ---------- AUTH ----------
-    if (p0 === "auth" && p1 === "login" && method === "POST") {
-      const { username } = body;
-
-      if (!username) {
-        return json(
-          { error: "Username required" },
-          400
-        );
-      }
-
-      const cleanUsername = String(username).trim().toLowerCase();
-
-      const user = await db.collection("users").findOne({
+    const id = uuidv4();
+    await db.collection('users').insertOne({
+      id,
+      name: name.trim(),
+      username: cleanUsername,
+      role: 'employee',
+      shift: shift || 'Standard',
+      createdAt: new Date(),
+    });
+    return json({ id });
+  }
+  if (p0 === 'employees' && p1 && method === 'PATCH') {
+    const upd = {};
+    if (body.name !== undefined) upd.name = body.name.trim();
+    if (body.shift !== undefined) upd.shift = body.shift;
+    if (body.username !== undefined) {
+      if (!body.username) return json({ error: 'Username is required' }, 400);
+      const cleanUsername = body.username.trim().toLowerCase();
+      const existing = await db.collection('users').findOne({
         username: cleanUsername,
+        id: { $ne: p1 },
       });
-
-      if (!user) {
-        return json({ error: "User not found" }, 404);
-      }
-
-      const token = newToken();
-
-      await db.collection("sessions").insertOne({
-        token,
-        userId: user.id,
-        createdAt: new Date(),
-      });
-
-      return json({
-        token,
-        user: {
-          ...user,
-          _id: undefined,
-        },
-      });
+      if (existing) return json({ error: 'Username already exists' }, 400);
+      upd.username = cleanUsername;
     }
+    await db.collection('users').updateOne({ id: p1, role: 'employee' }, { $set: upd });
+    return json({ ok: true });
+  }
+  if (p0 === 'employees' && p1 && method === 'DELETE') {
+    await db.collection('users').deleteOne({ id: p1, role: 'employee' });
+    await db.collection('rosters').updateMany({}, { $pull: { employeeIds: p1 } });
+    return json({ ok: true });
+  }
 
-    // Everything below requires auth
-    const me = await getUserFromRequest(request);
-
-    if (p0 === 'auth' && p1 === 'me' && method === 'GET') {
-      if (!me) return json({ error: 'Unauthorized' }, 401);
-      return json({ user: { ...me, _id: undefined } });
-    }
-
-    if (!me) return json({ error: 'Unauthorized' }, 401);
-
-    if (p0 === 'auth' && p1 === 'logout' && method === 'POST') {
-      const auth = request.headers.get('authorization');
-      const token = auth?.replace(/^Bearer\s+/i, '').trim();
-      if (token) await db.collection('sessions').deleteOne({ token });
-      return json({ ok: true });
-    }
-
-    // ---------- SETTINGS ----------
-    if (p0 === 'settings' && method === 'GET') {
-      const s = await getSettings();
-      return json({ settings: s });
-    }
-    if (p0 === 'settings' && method === 'PATCH') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      await db.collection('settings').updateOne({ id: 'global' }, { $set: body }, { upsert: true });
-      const s = await getSettings();
-      return json({ settings: s });
-    }
-
-    // ---------- AREAS ----------
-    if (p0 === 'areas' && method === 'GET') {
-      const areas = await db.collection('areas').find({}).toArray();
-      return json({ areas: areas.map(a => ({ id: a.id, name: a.name })) });
-    }
-    if (p0 === 'areas' && !p1 && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const id = uuidv4();
-      await db.collection('areas').insertOne({ id, name: body.name || 'New Area', createdAt: new Date() });
-      return json({ id, name: body.name || 'New Area' });
-    }
-    if (p0 === 'areas' && p1 && method === 'PATCH') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      await db.collection('areas').updateOne({ id: p1 }, { $set: { name: body.name } });
-      return json({ ok: true });
-    }
-    if (p0 === 'areas' && p1 && method === 'DELETE') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const count = await db.collection('areas').countDocuments({});
-      if (count <= 1) return json({ error: 'Cannot delete the last area' }, 400);
-      await db.collection('areas').deleteOne({ id: p1 });
-      return json({ ok: true });
-    }
-
-    // ---------- EMPLOYEES ----------
-    // ---------- EMPLOYEES ----------
-    if (p0 === 'employees' && method === 'GET') {
-      const emps = await db.collection('users').find({ role: 'employee' }).toArray();
-      return json({
+  // ---------- ROSTERS ----------
+  if (p0 === 'rosters' && p1 === 'calendar' && method === 'GET') {
+    const { areaId, month } = q;
+    if (!areaId || !month) return json({ error: 'areaId and month required' }, 400);
+    const rosters = await db.collection('rosters').find({
+      areaId,
+      date: { $regex: '^' + month },
+    }).toArray();
+    return json({
+      dates: rosters.map(r => ({ date: r.date, count: (r.employeeIds || []).length })),
+    });
+  }
+  if (p0 === 'rosters' && method === 'GET') {
+    const { areaId, date } = q;
+    if (!areaId || !date) return json({ error: 'areaId and date required' }, 400);
+    const roster = await db.collection('rosters').findOne({ areaId, date });
+    if (!roster) return json({ roster: null });
+    const emps = await db.collection('users').find({ id: { $in: roster.employeeIds || [] } }).toArray();
+    return json({
+      roster: {
+        id: roster.id,
+        areaId,
+        date,
         employees: emps.map(e => ({
           id: e.id,
           name: e.name,
           username: e.username,
           role: e.role,
         })),
-      });
-    }
-    if (p0 === 'employees' && !p1 && method === 'POST') {
-      if (me.role !== 'supervisor')
-        return json({ error: 'Forbidden' }, 403);
-
-      const { name, username, role } = body;
-
-      if (!name || !username) {
-        return json(
-          { error: 'Name and Username required' },
-          400
-        );
-      }
-
-      const cleanUsername = String(username).trim().toLowerCase();
-
-      const existing = await db.collection('users').findOne({
-        username: cleanUsername,
-      });
-
-      if (existing) {
-        return json(
-          { error: 'Username already exists' },
-          400
-        );
-      }
-
-      const id = uuidv4();
-
-      await db.collection('users').insertOne({
-        id,
-        name,
-        username: cleanUsername,
-        role: role || 'employee',
-        createdAt: new Date(),
-      });
-
-      return json({ id });
-    }
-    if (p0 === 'employees' && p1 && method === 'PATCH') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const upd = {};
-
-      if (body.name !== undefined)
-        upd.name = body.name;
-
-      if (body.username !== undefined) {
-        if (!body.username) {
-          return json({ error: 'Username is required' }, 400);
-        }
-        const cleanUsername = body.username.trim().toLowerCase();
-        
-        const existing = await db.collection('users').findOne({
-          username: cleanUsername,
-          id: { $ne: p1 }
-        });
-        if (existing) {
-          return json({ error: 'Username already exists' }, 400);
-        }
-        upd.username = cleanUsername;
-      }
-
-      if (body.role !== undefined)
-        upd.role = body.role;
-
-      await db.collection('users').updateOne({ id: p1, role: 'employee' }, { $set: upd });
-      return json({ ok: true });
-    }
-    if (p0 === 'employees' && p1 && method === 'DELETE') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      await db.collection('users').deleteOne({ id: p1, role: 'employee' });
-      // Remove from rosters
-      await db.collection('rosters').updateMany({}, { $pull: { employeeIds: p1 } });
-      return json({ ok: true });
-    }
-
-    // ---------- ROSTERS ----------
-    if (p0 === 'rosters' && p1 === 'calendar' && method === 'GET') {
-      const { areaId, month } = q; // month = YYYY-MM
-      if (!areaId || !month) return json({ error: 'areaId and month required' }, 400);
-      const rosters = await db.collection('rosters').find({
-        areaId,
-        date: { $regex: `^${month}` },
-      }).toArray();
-      return json({
-        dates: rosters.map(r => ({ date: r.date, count: r.employeeIds.length })),
-      });
-    }
-    if (p0 === 'rosters' && method === 'GET') {
-      const { areaId, date } = q;
-      if (!areaId || !date) return json({ error: 'areaId and date required' }, 400);
-      const roster = await db.collection('rosters').findOne({ areaId, date });
-      if (!roster) return json({ roster: null });
-      const emps = await db.collection('users').find({ id: { $in: roster.employeeIds } }).toArray();
-      return json({
-        roster: {
-          id: roster.id, areaId, date,
-          employees: emps.map(e => ({
-            id: e.id, name: e.name, username: e.username, role: e.role,
-          })),
-        },
-      });
-    }
-    if (p0 === 'rosters' && !p1 && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const { areaId, date, employeeIds } = body;
-      if (!areaId || !date || !Array.isArray(employeeIds)) return json({ error: 'Invalid' }, 400);
-      const existing = await db.collection('rosters').findOne({ areaId, date });
-      if (existing) {
-        await db.collection('rosters').updateOne({ id: existing.id }, { $set: { employeeIds } });
-        return json({ id: existing.id });
-      }
-      const id = uuidv4();
-      await db.collection('rosters').insertOne({ id, areaId, date, employeeIds, createdAt: new Date() });
-      return json({ id });
-    }
-    if (p0 === 'rosters' && p1 && method === 'DELETE') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      await db.collection('rosters').deleteOne({ id: p1 });
-      return json({ ok: true });
-    }
-
-    // ---------- DASHBOARD ----------
-    if (p0 === 'dashboard' && method === 'GET') {
-      const settings = await getSettings();
-      const areaId = q.areaId || settings.currentAreaId;
-      const date = q.date || todayStr();
-
-      
-  const roster = await db.collection("rosters").findOne({ areaId, date });
-
-  const allRosters = await db
-    .collection("rosters")
-    .find({ areaId })
-    .toArray();
-
-      if (!areaId) return json({ error: 'No area' }, 400);
-      const empIds = roster ? roster.employeeIds : [];
-      const emps = await db.collection('users').find({ id: { $in: empIds } }).toArray();
-      const empMap = Object.fromEntries(emps.map(e => [e.id, e]));
-      const rows = [];
-      for (const eid of empIds) {
-        const st = await computeEmployeeStatus(eid, areaId, date);
-        const e = empMap[eid];
-        if (!e) continue;
-        rows.push({
-          id: e.id, name: e.name, username: e.username, role: e.role,
-          currentStatus: st.currentStatus, lunch: st.lunch, tea: st.tea,
-          activeSession: st.activeSession ? {
-            id: st.activeSession.id, type: st.activeSession.type, status: st.activeSession.status,
-            startAt: st.activeSession.startAt,
-          } : null,
-        });
-      }
-      // Summary
-      const summary = {
-        working: rows.filter(r => r.currentStatus === 'Working').length,
-        onBreak: rows.filter(r => r.currentStatus === 'On Break').length,
-        pendingApproval: rows.filter(r => r.currentStatus === 'Pending Approval' || r.currentStatus === 'Pending Return').length,
-        lunchCompleted: rows.filter(r => r.lunch.status === 'Completed').length,
-        teaCompleted: rows.filter(r => r.tea.status === 'Completed').length,
-      };
-      return json({ areaId, date, summary, employees: rows, serverTime: new Date() });
-    }
-
-    // ---------- EMPLOYEE SELF STATUS ----------
-    if (p0 === 'my' && p1 === 'status' && method === 'GET') {
-      const settings = await getSettings();
-      const date = todayStr();
-      // Find employee's roster for today
-      const rosters = await db.collection('rosters').find({ date, employeeIds: me.id }).toArray();
-      if (rosters.length === 0) {
-        return json({ scheduled: false });
-      }
-      const roster = rosters[0];
-      const st = await computeEmployeeStatus(me.id, roster.areaId, date);
-      const area = await db.collection('areas').findOne({ id: roster.areaId });
-      return json({
-        scheduled: true, areaId: roster.areaId, areaName: area?.name || '',
-        currentStatus: st.currentStatus,
-        lunch: st.lunch, tea: st.tea,
-        activeSession: st.activeSession ? {
-          id: st.activeSession.id, type: st.activeSession.type, status: st.activeSession.status,
-          startAt: st.activeSession.startAt,
-        } : null,
-        settings: {
-          requireBreakStartApproval: settings.requireBreakStartApproval,
-          requireBreakReturnApproval: settings.requireBreakReturnApproval,
-        },
-        serverTime: new Date(),
-      });
-    }
-
-    // ---------- BREAKS ----------
-    // Employee requests break
-    if (p0 === 'breaks' && p1 === 'request' && method === 'POST') {
-      const { type } = body;
-      if (!['lunch', 'tea'].includes(type)) return json({ error: 'Invalid type' }, 400);
-      const date = todayStr();
-      const roster = await db.collection('rosters').findOne({ date, employeeIds: me.id });
-      if (!roster) return json({ error: 'You are not on today\'s roster' }, 400);
-      const areaId = roster.areaId;
-      // Check existing (any area today) - block if any non-rejected same-type session exists
-      const existing = await db.collection('break_sessions').findOne({ employeeId: me.id, date, type, status: { $ne: 'rejected' } });
-      if (existing) return json({ error: `${type} already used` }, 400);
-      // Active break in progress (any type, any area)
-      const active = await db.collection('break_sessions').findOne({ employeeId: me.id, date, status: { $in: ['pending', 'active', 'pending_return'] } });
-      if (active) return json({ error: 'You already have an active break' }, 400);
-      const settings = await getSettings();
-      const id = uuidv4();
-      const requireApproval = settings.requireBreakStartApproval;
-      const now = new Date();
-      await db.collection('break_sessions').insertOne({
-        id, employeeId: me.id, areaId, date, type,
-        status: requireApproval ? 'pending' : 'active',
-        requestedAt: now,
-        startAt: requireApproval ? null : now,
-        durationLimitMin: BREAK_DURATIONS[type],
-        createdAt: now,
-      });
-      await notifySupervisors(
-        requireApproval ? 'Break Requested' : 'Break Started',
-        `${me.name} — ${type === 'lunch' ? 'Lunch' : 'Tea'}${requireApproval ? ' (awaiting approval)' : ''}`,
-        { employeeId: me.id, sessionId: id, type }
-      );
-      return json({ id, status: requireApproval ? 'pending' : 'active' });
-    }
-
-    // Supervisor manually starts break for employee
-    if (p0 === 'breaks' && p1 === 'start' && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const { employeeId, type } = body;
-      if (!['lunch', 'tea'].includes(type)) return json({ error: 'Invalid type' }, 400);
-      const date = todayStr();
-      const roster = await db.collection('rosters').findOne({ date, employeeIds: employeeId });
-      if (!roster) return json({ error: 'Employee not on roster' }, 400);
-      const areaId = roster.areaId;
-      const existing = await db.collection('break_sessions').findOne({ employeeId, date, type, status: { $ne: 'rejected' } });
-      if (existing) return json({ error: `${type} already used` }, 400);
-      const active = await db.collection('break_sessions').findOne({ employeeId, date, status: { $in: ['pending', 'active', 'pending_return'] } });
-      if (active) return json({ error: 'Employee already on a break' }, 400);
-      const id = uuidv4();
-      const now = new Date();
-      await db.collection('break_sessions').insertOne({
-        id, employeeId, areaId, date, type,
-        status: 'active',
-        startAt: now, requestedAt: now,
-        durationLimitMin: BREAK_DURATIONS[type],
-        createdAt: now,
-      });
-      await notify(employeeId, 'Break Started', `Your ${type} break has started.`);
-      return json({ id });
-    }
-
-    // Supervisor approves
-    if (p0 === 'breaks' && p1 && p2 === 'approve' && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const sess = await db.collection('break_sessions').findOne({ id: p1 });
-      if (!sess) return json({ error: 'Not found' }, 404);
-      if (sess.status === 'pending') {
-        await db.collection('break_sessions').updateOne({ id: p1 }, { $set: { status: 'active', startAt: new Date() } });
-        await notify(sess.employeeId, 'Break Approved', `Your ${sess.type} break was approved.`);
-      } else if (sess.status === 'pending_return') {
-        const endAt = new Date();
-  const durationSec = Math.floor((endAt - new Date(sess.startAt)) / 1000);
-  const durationMin = Math.floor(durationSec / 60);
-
-  await db.collection('break_sessions').updateOne(
-    { id: p1 },
-    {
-      $set: {
-        status: 'completed',
-        endAt,
-        durationMin,
-        durationSec,
       },
+    });
+  }
+  if (p0 === 'rosters' && !p1 && method === 'POST') {
+    const { areaId, date, employeeIds } = body;
+    if (!areaId || !date || !Array.isArray(employeeIds)) return json({ error: 'Invalid roster payload' }, 400);
+    const existing = await db.collection('rosters').findOne({ areaId, date });
+    if (existing) {
+      await db.collection('rosters').updateOne({ id: existing.id }, { $set: { employeeIds } });
+      return json({ id: existing.id });
     }
-  );
-        await notify(sess.employeeId, 'Return Approved', 'Welcome back to work.');
-      }
-      return json({ ok: true });
-    }
-
-    // Supervisor rejects
-    if (p0 === 'breaks' && p1 && p2 === 'reject' && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const sess = await db.collection('break_sessions').findOne({ id: p1 });
-      if (!sess) return json({ error: 'Not found' }, 404);
-      await db.collection('break_sessions').updateOne({ id: p1 }, { $set: { status: 'rejected', endAt: new Date() } });
-      await notify(sess.employeeId, 'Break Rejected', `Your ${sess.type} break was rejected.`);
-      return json({ ok: true });
-    }
-
-    // Employee return
-    if (p0 === 'breaks' && p1 === 'return' && method === 'POST') {
-      const date = todayStr();
-      const active = await db.collection('break_sessions').findOne({ employeeId: me.id, date, status: { $in: ['active', 'pending_return'] } });
-      if (!active) return json({ error: 'No active break' }, 400);
-      if (active.status === 'pending_return') return json({ error: 'Return already requested' }, 400);
-      const settings = await getSettings();
-      if (settings.requireBreakReturnApproval) {
-        await db.collection('break_sessions').updateOne({ id: active.id }, { $set: { status: 'pending_return' } });
-        await notifySupervisors('Return Request', `${me.name} is requesting to return from ${active.type}.`, { employeeId: me.id, sessionId: active.id });
-        return json({ status: 'pending_return' });
-      }
-      const endAt = new Date();
-      const durationSec = Math.floor((endAt - new Date(active.startAt)) / 1000);
-      const durationMin = Math.floor(durationSec / 60);
-      await db.collection('break_sessions').updateOne({ id: active.id }, { $set: {
-    status: 'completed',
-    endAt,
-    durationMin,
-    durationSec,
-  } });
-      await notifySupervisors('Employee Returned', `${me.name} returned from ${active.type} (${durationMin} min).`, { employeeId: me.id });
-      return json({ status: 'completed', durationMin });
-    }
-
-    // Supervisor manual end
-    if (p0 === 'breaks' && p1 && p2 === 'end' && method === 'POST') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const sess = await db.collection('break_sessions').findOne({ id: p1 });
-      if (!sess) return json({ error: 'Not found' }, 404);
-      if (!['active', 'pending_return'].includes(sess.status)) return json({ error: 'Not active' }, 400);
-      const endAt = new Date();
-  const durationSec = Math.floor((endAt - new Date(sess.startAt)) / 1000);
-  const durationMin = Math.floor(durationSec / 60);
-
-  await db.collection('break_sessions').updateOne(
-    { id: p1 },
-    {
-      $set: {
-        status: 'completed',
-        endAt,
-        durationMin,
-        durationSec,
-      },
-    }
-  );await notify(sess.employeeId, 'Break Ended', 'Your break was ended by the supervisor.');
-      return json({ ok: true });
-    }
-
-    // ---------- HISTORY ----------
-    if (p0 === 'history' && method === 'GET') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const settings = await getSettings();
-      const areaId = q.areaId || settings.currentAreaId;
-      const date = q.date || todayStr();
-      const sessions = await db.collection('break_sessions')
-        .find({ areaId, date, status: 'completed' })
-        .sort({ endAt: -1 })
-        .toArray();
-      const emps = await db.collection('users').find({ id: { $in: sessions.map(s => s.employeeId) } }).toArray();
-      const empMap = Object.fromEntries(emps.map(e => [e.id, e]));
-      return json({
-        records: sessions.map(s => ({
-          id: s.id,
-          employeeName: empMap[s.employeeId]?.name || 'Unknown',
-          username: empMap[s.employeeId]?.username || '',
-          type: s.type,
-          startAt: s.startAt,
-          endAt: s.endAt,
-          durationMin: s.durationMin,
-          durationSec: s.durationSec,
-          exceeded: s.durationMin > BREAK_DURATIONS[s.type],
-        })),
-      });
-    }
-
-    // Delete history (all completed breaks for area+date, or all for area)
-    if (p0 === 'history' && method === 'DELETE') {
-      if (me.role !== 'supervisor') return json({ error: 'Forbidden' }, 403);
-      const settings = await getSettings();
-      const areaId = q.areaId || settings.currentAreaId;
-      const filter = { areaId, status: 'completed' };
-      if (q.date) filter.date = q.date;
-      if (q.all !== '1' && !q.date) return json({ error: 'Specify date or all=1' }, 400);
-      const r = await db.collection('break_sessions').deleteMany(filter);
-      return json({ deleted: r.deletedCount });
-    }
-
-    // ---------- NOTIFICATIONS ----------
-    if (p0 === 'notifications' && method === 'GET') {
-      const list = await db.collection('notifications').find({ userId: me.id }).sort({ createdAt: -1 }).limit(100).toArray();
-      return json({
-        notifications: list.map(n => ({
-          id: n.id, title: n.title, body: n.body, read: n.read, createdAt: n.createdAt,
-        })),
-      });
-    }
-    if (p0 === 'notifications' && p1 === 'read-all' && method === 'POST') {
-      await db.collection('notifications').updateMany({ userId: me.id, read: false }, { $set: { read: true } });
-      return json({ ok: true });
-    }
-
-    return json({ error: 'Not found' }, 404);
+    const id = uuidv4();
+    await db.collection('rosters').insertOne({ id, areaId, date, employeeIds, createdAt: new Date() });
+    return json({ id });
+  }
+  if (p0 === 'rosters' && p1 && method === 'DELETE') {
+    await db.collection('rosters').deleteOne({ id: p1 });
+    return json({ ok: true });
   }
 
-  export async function GET(request, ctx) { return handle(request, await ctx.params, 'GET'); }
-  export async function POST(request, ctx) { return handle(request, await ctx.params, 'POST'); }
-  export async function PATCH(request, ctx) { return handle(request, await ctx.params, 'PATCH'); }
-  export async function PUT(request, ctx) { return handle(request, await ctx.params, 'PUT'); }
-  export async function DELETE(request, ctx) { return handle(request, await ctx.params, 'DELETE'); }
+  // ---------- TODAY / DASHBOARD (SUPERVISOR COMMAND CENTER) ----------
+  if ((p0 === 'today' || p0 === 'dashboard') && method === 'GET') {
+    const settings = await getSettings();
+    const areaId = q.areaId || settings.currentAreaId;
+    const date = q.date || todayStr();
+
+    if (!areaId) return json({ error: 'No active area selected' }, 400);
+
+    const roster = await db.collection('rosters').findOne({ areaId, date });
+    const empIds = roster ? (roster.employeeIds || []) : [];
+    const emps = await db.collection('users').find({ id: { $in: empIds } }).toArray();
+    const empMap = Object.fromEntries(emps.map(e => [e.id, e]));
+
+    const employeeCards = [];
+    for (const eid of empIds) {
+      const e = empMap[eid];
+      if (!e) continue;
+      const st = await computeDailyState(eid, areaId, date);
+      employeeCards.push({
+        id: e.id,
+        name: e.name,
+        username: e.username,
+        shift: e.shift || 'Morning Shift',
+        state: st.state,
+        currentSessionStart: st.currentSessionStart,
+        currentExpectedDurationMin: st.currentExpectedDurationMin,
+        loginTime: st.loginTime,
+        logoutTime: st.logoutTime,
+        earlyLeaveTime: st.earlyLeaveTime,
+        earlyLeaveReason: st.earlyLeaveReason,
+        totals: {
+          workingSec: st.totalWorkingSec,
+          lunchSec: st.totalLunchSec,
+          teaSec: st.totalTeaSec,
+          lessonSec: st.totalLessonSec,
+          awaySec: st.totalAwaySec,
+          correctionCount: st.correctionCount,
+        },
+        records: {
+          lunch: st.lunchRecords,
+          tea: st.teaRecords,
+          lesson: st.lessonRecords,
+        },
+      });
+    }
+
+    const summary = {
+      totalScheduled: employeeCards.length,
+      working: employeeCards.filter(c => c.state === 'WORKING').length,
+      lunch: employeeCards.filter(c => c.state === 'LUNCH').length,
+      tea: employeeCards.filter(c => c.state === 'TEA').length,
+      lesson: employeeCards.filter(c => c.state === 'LESSON').length,
+      leftEarly: employeeCards.filter(c => c.state === 'LEFT_EARLY').length,
+      loggedOut: employeeCards.filter(c => c.state === 'LOGGED_OUT').length,
+      notLoggedIn: employeeCards.filter(c => c.state === 'NOT_LOGGED_IN').length,
+    };
+
+    const area = await db.collection('areas').findOne({ id: areaId });
+
+    return json({
+      areaId,
+      areaName: area?.name || 'Area',
+      date,
+      summary,
+      employees: employeeCards,
+      serverTime: new Date(),
+    });
+  }
+
+  // ---------- OPERATIONS: MANUAL SUPERVISOR ACTIONS & ROLLBACK ----------
+  if (p0 === 'operations' && p1 === 'action' && method === 'POST') {
+    const { employeeId, date = todayStr(), areaId, action, payload = {} } = body;
+    if (!employeeId || !action) return json({ error: 'employeeId and action required' }, 400);
+
+    const st = await computeDailyState(employeeId, areaId, date);
+    const now = new Date();
+    let eventType = null;
+    let eventPayload = { ...payload };
+
+    switch (action) {
+      case 'login':
+        if (st.state !== 'NOT_LOGGED_IN') {
+          return json({ error: 'Cannot login from state: ' + st.state }, 400);
+        }
+        eventType = 'LOGIN';
+        break;
+
+      case 'login_undo':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot undo login unless employee is in Working state' }, 400);
+        }
+        eventType = 'LOGIN_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'lunch_start':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot start lunch from state: ' + st.state }, 400);
+        }
+        eventType = 'LUNCH_START';
+        break;
+
+      case 'lunch_return':
+        if (st.state !== 'LUNCH') {
+          return json({ error: 'Employee is not on Lunch' }, 400);
+        }
+        eventType = 'LUNCH_END';
+        break;
+
+      case 'lunch_undo':
+        if (st.state !== 'LUNCH') {
+          return json({ error: 'Employee is not on Lunch' }, 400);
+        }
+        eventType = 'LUNCH_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'tea_start':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot start tea from state: ' + st.state }, 400);
+        }
+        eventType = 'TEA_START';
+        break;
+
+      case 'tea_return':
+        if (st.state !== 'TEA') {
+          return json({ error: 'Employee is not on Tea' }, 400);
+        }
+        eventType = 'TEA_END';
+        break;
+
+      case 'tea_undo':
+        if (st.state !== 'TEA') {
+          return json({ error: 'Employee is not on Tea' }, 400);
+        }
+        eventType = 'TEA_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'lesson_start':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot start lesson from state: ' + st.state }, 400);
+        }
+        eventType = 'LESSON_START';
+        eventPayload.expectedDurationMin = Number(payload.expectedDurationMin) || 60;
+        break;
+
+      case 'lesson_return':
+        if (st.state !== 'LESSON') {
+          return json({ error: 'Employee is not on Lesson' }, 400);
+        }
+        eventType = 'LESSON_END';
+        break;
+
+      case 'lesson_undo':
+        if (st.state !== 'LESSON') {
+          return json({ error: 'Employee is not on Lesson' }, 400);
+        }
+        eventType = 'LESSON_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'early_leave':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot mark early leave from state: ' + st.state }, 400);
+        }
+        eventType = 'EARLY_LEAVE';
+        eventPayload.reason = payload.reason || 'Left early / unpaid';
+        break;
+
+      case 'early_leave_undo':
+        if (st.state !== 'LEFT_EARLY') {
+          return json({ error: 'Employee is not marked as Left Early' }, 400);
+        }
+        eventType = 'EARLY_LEAVE_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'logout':
+        if (st.state !== 'WORKING') {
+          return json({ error: 'Cannot log out from state: ' + st.state }, 400);
+        }
+        eventType = 'LOGOUT';
+        break;
+
+      case 'logout_undo':
+        if (st.state !== 'LOGGED_OUT') {
+          return json({ error: 'Employee is not logged out' }, 400);
+        }
+        eventType = 'LOGOUT_UNDO';
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      case 'undo':
+        // Intelligent contextual undo: rolls back whatever state the employee is currently in
+        if (st.state === 'LUNCH') eventType = 'LUNCH_UNDO';
+        else if (st.state === 'TEA') eventType = 'TEA_UNDO';
+        else if (st.state === 'LESSON') eventType = 'LESSON_UNDO';
+        else if (st.state === 'LEFT_EARLY') eventType = 'EARLY_LEAVE_UNDO';
+        else if (st.state === 'LOGGED_OUT') eventType = 'LOGOUT_UNDO';
+        else if (st.state === 'WORKING' && st.eventsCount === 1) eventType = 'LOGIN_UNDO';
+        else {
+          return json({ error: 'No reversible active action found for this employee' }, 400);
+        }
+        eventPayload.reason = payload.reason || 'Supervisor correction';
+        break;
+
+      default:
+        return json({ error: 'Unknown action: ' + action }, 400);
+    }
+
+    const eventId = uuidv4();
+    await db.collection('daily_events').insertOne({
+      id: eventId,
+      date,
+      areaId: areaId || null,
+      employeeId,
+      supervisorId: me.id,
+      supervisorName: me.name || 'Supervisor',
+      eventType,
+      payload: eventPayload,
+      timestamp: now,
+      createdAt: now,
+    });
+
+    const updatedState = await computeDailyState(employeeId, areaId, date);
+    return json({ ok: true, eventId, state: updatedState });
+  }
+
+  // ---------- OPERATIONS: AUDIT TIMELINE ----------
+  if (p0 === 'operations' && p1 === 'events' && method === 'GET') {
+    const { employeeId, date = todayStr() } = q;
+    if (!employeeId) return json({ error: 'employeeId required' }, 400);
+
+    const events = await db.collection('daily_events')
+      .find({ employeeId, date })
+      .sort({ timestamp: 1 })
+      .toArray();
+
+    return json({
+      events: events.map(e => ({
+        id: e.id,
+        eventType: e.eventType,
+        timestamp: e.timestamp,
+        supervisorName: e.supervisorName,
+        payload: e.payload,
+      })),
+    });
+  }
+
+  // ---------- HISTORY & DAILY METRICS ----------
+  if (p0 === 'history' && method === 'GET') {
+    const settings = await getSettings();
+    const areaId = q.areaId || settings.currentAreaId;
+    const date = q.date || todayStr();
+
+    if (!areaId) return json({ error: 'areaId required' }, 400);
+
+    const roster = await db.collection('rosters').findOne({ areaId, date });
+    const empIds = roster ? (roster.employeeIds || []) : [];
+    
+    // Also include any employees that had daily_events on this date in this area
+    const eventEmpIds = await db.collection('daily_events')
+      .distinct('employeeId', { date, areaId });
+    const allEmpIds = Array.from(new Set([...empIds, ...eventEmpIds]));
+
+    const emps = await db.collection('users').find({ id: { $in: allEmpIds } }).toArray();
+    const empMap = Object.fromEntries(emps.map(e => [e.id, e]));
+
+    const records = [];
+    for (const eid of allEmpIds) {
+      const e = empMap[eid];
+      if (!e) continue;
+      const st = await computeDailyState(eid, areaId, date);
+      if (st.eventsCount === 0 && !empIds.includes(eid)) continue;
+
+      records.push({
+        employeeId: e.id,
+        name: e.name,
+        username: e.username,
+        shift: e.shift || 'Standard',
+        state: st.state,
+        loginTime: st.loginTime,
+        logoutTime: st.logoutTime,
+        earlyLeaveTime: st.earlyLeaveTime,
+        earlyLeaveReason: st.earlyLeaveReason,
+        totals: {
+          workingSec: st.totalWorkingSec,
+          lunchSec: st.totalLunchSec,
+          teaSec: st.totalTeaSec,
+          lessonSec: st.totalLessonSec,
+          awaySec: st.totalAwaySec,
+          correctionCount: st.correctionCount,
+        },
+        lunchRecords: st.lunchRecords,
+        teaRecords: st.teaRecords,
+        lessonRecords: st.lessonRecords,
+      });
+    }
+
+    return json({
+      date,
+      areaId,
+      records,
+    });
+  }
+
+  if (p0 === 'history' && method === 'DELETE') {
+    const settings = await getSettings();
+    const areaId = q.areaId || settings.currentAreaId;
+    const filter = { areaId };
+    if (q.date) filter.date = q.date;
+    if (q.all !== '1' && !q.date) return json({ error: 'Specify date or all=1' }, 400);
+
+    const rEvents = await db.collection('daily_events').deleteMany(filter);
+    const rBreaks = await db.collection('break_sessions').deleteMany(filter);
+    return json({ deletedEvents: rEvents.deletedCount, deletedBreaks: rBreaks.deletedCount });
+  }
+
+  return json({ error: 'Not found' }, 404);
+}
+
+export async function GET(request, ctx) { return handle(request, await ctx.params, 'GET'); }
+export async function POST(request, ctx) { return handle(request, await ctx.params, 'POST'); }
+export async function PATCH(request, ctx) { return handle(request, await ctx.params, 'PATCH'); }
+export async function PUT(request, ctx) { return handle(request, await ctx.params, 'PUT'); }
+export async function DELETE(request, ctx) { return handle(request, await ctx.params, 'DELETE'); }

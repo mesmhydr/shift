@@ -43,7 +43,7 @@ export default function Login({ onLogin }) {
             </svg>
           </div>
           <h1 className="text-[28px] font-bold tracking-tight text-[#1D1D1F]">ShiftOps</h1>
-          <p className="text-[15px] text-[#8E8E93] mt-1">Sign in to continue</p>
+          <p className="text-[15px] font-medium text-[#8E8E93] mt-1">Supervisor Operations Console</p>
         </div>
 
         <form onSubmit={submit} className="bg-white rounded-2xl overflow-hidden" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.04)' }}>
