@@ -516,7 +516,7 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
           <div className="flex items-center gap-1 text-[13px] font-medium text-[#007AFF]">
             <Building2 size={14} />
             <select
-              value={currentAreaId}
+              value={currentAreaId || ''}
               onChange={(e) => onSwitchArea(e.target.value)}
               className="bg-transparent font-semibold text-[#007AFF] outline-none cursor-pointer"
             >
