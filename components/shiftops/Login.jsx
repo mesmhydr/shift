@@ -36,14 +36,13 @@ export default function Login({ onLogin }) {
     <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: '#F5F5F7' }}>
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center mb-10">
-          <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4" style={{ background: 'linear-gradient(135deg, #007AFF 0%, #0051D5 100%)' }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4" strokeLinecap="round">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 7v5l3 2" />
-            </svg>
-          </div>
-          <h1 className="text-[28px] font-bold tracking-tight text-[#1D1D1F]">ShiftOps</h1>
-          <p className="text-[15px] font-medium text-[#8E8E93] mt-1">Supervisor Operations Console</p>
+          <img
+            src="/united-logo.png"
+            alt="United Lobby Hub (LHR)"
+            className="w-16 h-16 rounded-2xl mb-4 shadow-sm object-cover"
+          />
+          <h1 className="text-[26px] font-bold tracking-tight text-[#1D1D1F] text-center">United Lobby Hub (LHR)</h1>
+          <p className="text-[15px] font-medium text-[#8E8E93] mt-1 text-center">Supervisor Operations Console</p>
         </div>
 
         <form onSubmit={submit} className="bg-white rounded-2xl overflow-hidden" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.04)' }}>

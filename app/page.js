@@ -9,13 +9,15 @@ import Supervisor from '@/components/shiftops/Supervisor';
 export default function Page() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
+  const [splashActive, setSplashActive] = useState(true);
+  const [splashFading, setSplashFading] = useState(false);
 
   const loadMe = async () => {
     if (!getToken()) { setUser(null); setLoading(false); return; }
     try {
       const { user } = await api('/auth/me');
       if (user && user.role !== 'supervisor') {
-        // ShiftOps is supervisor-controlled only.
+        // United Lobby Hub (LHR) is supervisor-controlled only.
         setToken(null);
         setUser(null);
       } else {
@@ -31,8 +33,17 @@ export default function Page() {
   };
 
   useEffect(() => {
+    const startTime = Date.now();
     api('/seed', { method: 'POST' }).catch(() => {});
-    loadMe();
+    loadMe().finally(() => {
+      const elapsed = Date.now() - startTime;
+      const minDisplayTime = 1200;
+      const remaining = Math.max(0, minDisplayTime - elapsed);
+      setTimeout(() => {
+        setSplashFading(true);
+        setTimeout(() => setSplashActive(false), 500);
+      }, remaining);
+    });
   }, []);
 
   const handleLogout = async () => {
@@ -41,18 +52,33 @@ export default function Page() {
     setUser(null);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F2F2F7]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 rounded-full border-2 border-[#007AFF] border-t-transparent animate-spin" />
-          <div className="text-[#8E8E93] text-[13px] font-medium tracking-tight">ShiftOps</div>
+  return (
+    <>
+      {splashActive && (
+        <div
+          className={`fixed inset-0 z-50 flex items-center justify-center select-none transition-opacity duration-500 ease-out overflow-hidden ${
+            splashFading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+          style={{ backgroundColor: '#0103C4' }}
+        >
+          <div className="relative w-full h-full max-w-[440px] max-h-[960px] flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-300">
+            <img
+              src="/splash.png"
+              alt="United Lobby Hub (LHR)"
+              className="w-full h-full object-contain pointer-events-none"
+            />
+          </div>
         </div>
-      </div>
-    );
-  }
+      )}
 
-  if (!user) return <Login onLogin={loadMe} />;
-  return <Supervisor user={user} onLogout={handleLogout} />;
+      {loading ? (
+        <div className="min-h-screen bg-[#0103C4]" />
+      ) : !user ? (
+        <Login onLogin={loadMe} />
+      ) : (
+        <Supervisor user={user} onLogout={handleLogout} />
+      )}
+    </>
+  );
 }
 

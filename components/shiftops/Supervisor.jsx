@@ -7,9 +7,10 @@ import { todayStr } from '@/lib/date';
 import { api } from '@/lib/shiftops-client';
 import { fx, getHaptics, setHaptics, getSounds, setSounds } from '@/lib/shiftops-fx';
 import {
+  Clock3,
   CalendarDays,
-  History as HistoryIcon,
-  Settings as SettingsIcon,
+  History,
+  Settings,
   Check,
   ChevronRight,
   ChevronLeft,
@@ -21,8 +22,10 @@ import {
   LogOut,
   Building2,
   FileSpreadsheet,
-  Clock,
-  Calendar,
+  Utensils,
+  Coffee,
+  BookOpen,
+  MoreHorizontal,
 } from 'lucide-react';
 
 // ============================================================================
@@ -230,30 +233,34 @@ function EmployeeRow({
         )}
 
         {state === 'WORKING' && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => onAction(emp, 'lunch_start')}
-              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
             >
-              Lunch
+              <Utensils size={15} strokeWidth={2} />
+              <span>Lunch</span>
             </button>
             <button
               onClick={() => onAction(emp, 'tea_start')}
-              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
             >
-              Tea
+              <Coffee size={15} strokeWidth={2} />
+              <span>Tea</span>
             </button>
             <button
               onClick={() => onOpenLesson(emp)}
-              className="flex-1 py-2 bg-[#F2F2F7] text-[#007AFF] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
             >
-              Lesson
+              <BookOpen size={15} strokeWidth={2} />
+              <span>Lesson</span>
             </button>
             <button
               onClick={() => onOpenMore(emp)}
-              className="px-3 py-2 bg-[#F2F2F7] text-[#8E8E93] rounded-[10px] text-[14px] font-semibold active:bg-[#E5E5EA] transition-colors"
+              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
             >
-              More
+              <MoreHorizontal size={15} strokeWidth={2} />
+              <span>More</span>
             </button>
           </div>
         )}
@@ -1105,10 +1112,10 @@ function HistoryTab({ areaId }) {
     fx.tap();
     try {
       const wb = new ExcelJS.Workbook();
-      wb.creator = 'ShiftOps';
-      const ws = wb.addWorksheet('ShiftOps Report');
+      wb.creator = 'United Lobby Hub (LHR)';
+      const ws = wb.addWorksheet('United Lobby Hub Report');
 
-      ws.addRow(['SHIFTOPS OPERATIONS REPORT', '', '', 'Date:', date]);
+      ws.addRow(['UNITED LOBBY HUB (LHR) OPERATIONS REPORT', '', '', 'Date:', date]);
       ws.addRow([]);
       ws.addRow([
         'Employee',
@@ -1139,7 +1146,7 @@ function HistoryTab({ areaId }) {
       });
 
       const buffer = await wb.xlsx.writeBuffer();
-      saveAs(new Blob([buffer]), `ShiftOps-Report-${date}.xlsx`);
+      saveAs(new Blob([buffer]), `United-Lobby-Hub-LHR-Report-${date}.xlsx`);
       fx.success();
     } catch (e) {
       alert(e.message);
@@ -1331,6 +1338,16 @@ function SettingsTab({ user, onLogout, refreshArea }) {
         </button>
       </div>
 
+      {/* App Branding */}
+      <div className="mt-8 mb-4 flex flex-col items-center justify-center gap-2">
+        <img
+          src="/united-logo.png"
+          alt="United Lobby Hub (LHR)"
+          className="w-10 h-10 rounded-xl shadow-xs object-cover"
+        />
+        <div className="text-[13px] font-medium text-[#8E8E93]">United Lobby Hub (LHR)</div>
+      </div>
+
       {showAddEmp && (
         <AddEmployeeModal
           onClose={() => setShowAddEmp(false)}
@@ -1428,10 +1445,10 @@ export default function Supervisor({ user, onLogout }) {
   }, []);
 
   const navItems = [
-    { id: 'today', label: 'Today', icon: Clock },
-    { id: 'roster', label: 'Roster', icon: Calendar },
-    { id: 'history', label: 'History', icon: HistoryIcon },
-    { id: 'settings', label: 'Settings', icon: SettingsIcon },
+    { id: 'today', label: 'Today', icon: Clock3 },
+    { id: 'roster', label: 'Roster', icon: CalendarDays },
+    { id: 'history', label: 'History', icon: History },
+    { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   return (
@@ -1456,10 +1473,19 @@ export default function Supervisor({ user, onLogout }) {
           )}
         </main>
 
-        {/* NATIVE iOS 100% TAB BAR */}
+        {/* LIQUID GLASS FLOATING NAVIGATION DOCK */}
         <nav
-          className="fixed bottom-0 w-full max-w-[440px] bg-[#F9F9F9]/85 backdrop-blur-xl border-t border-[#3C3C43]/20 z-40 px-3 py-1 flex justify-around items-center"
-          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 8px), 8px)' }}
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[408px] z-40 p-1.5 flex justify-around items-center select-none"
+          style={{
+            bottom: 'max(env(safe-area-inset-bottom, 16px), 16px)',
+            background: 'rgba(255, 255, 255, 0.68)',
+            backdropFilter: 'blur(32px) saturate(200%)',
+            WebkitBackdropFilter: 'blur(32px) saturate(200%)',
+            borderRadius: '28px',
+            border: '1px solid rgba(255, 255, 255, 0.8)',
+            boxShadow:
+              '0 20px 45px -12px rgba(0, 0, 0, 0.14), 0 8px 18px -4px rgba(0, 0, 0, 0.08), inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.95), inset 0 -1.5px 1.5px 0 rgba(255, 255, 255, 0.35)',
+          }}
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -1471,12 +1497,31 @@ export default function Supervisor({ user, onLogout }) {
                   fx.tap();
                   setTab(item.id);
                 }}
-                className={`flex-1 flex flex-col items-center justify-center py-1 select-none transition-colors ${
-                  active ? 'text-[#007AFF]' : 'text-[#8E8E93]'
+                className={`flex-1 py-1.5 px-1 flex flex-col items-center justify-center select-none transition-all duration-200 relative rounded-[22px] ${
+                  active ? 'text-[#007AFF]' : 'text-[#8E8E93] hover:text-[#555]'
                 }`}
+                style={
+                  active
+                    ? {
+                        background:
+                          'linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(235, 244, 255, 0.85) 100%)',
+                        border: '1px solid rgba(255, 255, 255, 0.95)',
+                        boxShadow:
+                          '0 6px 16px -2px rgba(0, 122, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.06), inset 0 1.5px 1px 0 #ffffff, inset 0 -1px 1px 0 rgba(0, 122, 255, 0.12)',
+                      }
+                    : {
+                        border: '1px solid transparent',
+                      }
+                }
               >
-                <Icon size={22} strokeWidth={active ? 2.5 : 1.8} />
-                <span className="text-[10px] font-medium tracking-tight mt-0.5">
+                <div className="flex items-center justify-center">
+                  <Icon size={26} strokeWidth={1.9} />
+                </div>
+                <span
+                  className={`text-[11px] tracking-tight mt-0.5 transition-colors duration-200 ${
+                    active ? 'font-semibold text-[#007AFF]' : 'font-medium text-[#8E8E93]'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>

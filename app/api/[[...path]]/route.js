@@ -38,7 +38,7 @@ async function ensureSeed() {
 
   await db.collection('settings').insertOne({
     id: 'global',
-    organizationName: 'ShiftOps Ops Center',
+    organizationName: 'United Lobby Hub (LHR)',
     supervisorName: 'Supervisor',
     currentAreaId: areaId,
     hapticsEnabled: true,
@@ -56,7 +56,7 @@ async function getSettings() {
     const area = await db.collection('areas').findOne({});
     s = {
       id: 'global',
-      organizationName: 'ShiftOps Ops Center',
+      organizationName: 'United Lobby Hub (LHR)',
       supervisorName: 'Supervisor',
       currentAreaId: area?.id || null,
       hapticsEnabled: true,
@@ -305,7 +305,7 @@ async function handle(request, params, method) {
     }
 
     if (user.role !== 'supervisor') {
-      return json({ error: 'ShiftOps is for supervisors and administrators only. Employees are managed by supervisors.' }, 403);
+      return json({ error: 'United Lobby Hub (LHR) is for supervisors and administrators only. Employees are managed by supervisors.' }, 403);
     }
 
     const token = newToken();
@@ -800,8 +800,18 @@ async function handle(request, params, method) {
   return json({ error: 'Not found' }, 404);
 }
 
-export async function GET(request, ctx) { return handle(request, await ctx.params, 'GET'); }
-export async function POST(request, ctx) { return handle(request, await ctx.params, 'POST'); }
-export async function PATCH(request, ctx) { return handle(request, await ctx.params, 'PATCH'); }
-export async function PUT(request, ctx) { return handle(request, await ctx.params, 'PUT'); }
-export async function DELETE(request, ctx) { return handle(request, await ctx.params, 'DELETE'); }
+async function safeHandle(request, ctx, method) {
+  try {
+    const params = await ctx.params;
+    return await handle(request, params, method);
+  } catch (err) {
+    console.error(`[API ERROR] ${method}:`, err);
+    return json({ error: err.message || 'Internal Server Error' }, 500);
+  }
+}
+
+export async function GET(request, ctx) { return safeHandle(request, ctx, 'GET'); }
+export async function POST(request, ctx) { return safeHandle(request, ctx, 'POST'); }
+export async function PATCH(request, ctx) { return safeHandle(request, ctx, 'PATCH'); }
+export async function PUT(request, ctx) { return safeHandle(request, ctx, 'PUT'); }
+export async function DELETE(request, ctx) { return safeHandle(request, ctx, 'DELETE'); }
