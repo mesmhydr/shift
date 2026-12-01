@@ -1260,7 +1260,7 @@ function HistoryTab({ areaId }) {
           ws.getCell(r, c).fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: 'FF0B1F3A' },
+            fgColor: { argb: 'FF1414D2' },
           };
         }
       }
