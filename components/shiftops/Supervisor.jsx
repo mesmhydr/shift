@@ -1241,55 +1241,172 @@ function HistoryTab({ areaId }) {
     try {
       const wb = new ExcelJS.Workbook();
       wb.creator = 'United Lobby Hub (LHR)';
-      const ws = wb.addWorksheet('Operations Report', {
-        views: [{ state: 'frozen', ySplit: 5 }],
+      wb.subject = 'Daily Workforce Operations Report';
+      wb.title = `Operations Report - ${date}`;
+      wb.created = new Date();
+
+      const ws = wb.addWorksheet('Daily Operations', {
+        properties: { tabColor: { argb: 'FF172B4D' } },
+        views: [
+          { state: 'frozen', ySplit: 8, showGridLines: false, zoomScale: 85 },
+        ],
+        pageSetup: {
+          paperSize: 9,
+          orientation: 'landscape',
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          horizontalCentered: true,
+          margins: {
+            left: 0.25,
+            right: 0.25,
+            top: 0.5,
+            bottom: 0.5,
+            header: 0.2,
+            footer: 0.2,
+          },
+        },
       });
 
-      const totalCols = 17; // A through Q
+      const C = {
+        navy: 'FF172B4D',
+        navyLight: 'FF263F63',
+        blue: 'FF356AC3',
+        background: 'FFF4F7FB',
+        white: 'FFFFFFFF',
+        text: 'FF263445',
+        muted: 'FF718096',
+        border: 'FFE2E8F0',
+        green: 'FF16804A',
+        greenBg: 'FFE8F5ED',
+        red: 'FFC2413B',
+        redBg: 'FFFCEBEA',
+        amber: 'FFB7791F',
+        amberBg: 'FFFFF5DF',
+        purple: 'FF8052A0',
+        purpleBg: 'FFF3EAF8',
+        grey: 'FF64748B',
+        greyBg: 'FFF1F4F8',
+      };
 
-      // Modern dark-navy banner header (rows 1-3)
-      ws.mergeCells(1, 2, 2, totalCols);
-      ws.mergeCells(3, 2, 3, totalCols);
-      ws.getRow(1).height = 22;
-      ws.getRow(2).height = 22;
-      ws.getRow(3).height = 18;
-      ws.getRow(4).height = 10;
+      const totalCols = 17;
 
+      const widths = [
+        25, 16, 16, 16, 19, 23,
+        15, 17, 17, 17, 13, 17,
+        12, 18, 13, 18, 13,
+      ];
+      ws.columns = widths.map((width) => ({ width }));
+
+      // Title banner (rows 1-3)
       for (let r = 1; r <= 3; r++) {
         for (let c = 1; c <= totalCols; c++) {
           ws.getCell(r, c).fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: 'FF1414D2' },
+            fgColor: { argb: C.navy },
           };
         }
       }
 
-      const titleCell = ws.getCell(1, 2);
-      titleCell.value = 'UNITED LOBBY HUB (LHR) — OPERATIONS REPORT';
-      titleCell.font = { bold: true, size: 15, color: { argb: 'FFFFFFFF' } };
-      titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
+      ws.getRow(1).height = 27;
+      ws.getRow(2).height = 27;
+      ws.getRow(3).height = 23;
 
-      const subCell = ws.getCell(3, 2);
-      subCell.value = `Date: ${date}   •   Total Staff: ${records.length}`;
-      subCell.font = { size: 10, color: { argb: 'FFCBD5E1' } };
-      subCell.alignment = { vertical: 'middle', horizontal: 'left' };
+      ws.mergeCells('A1:B3');
+      ws.mergeCells('C1:Q2');
+      ws.mergeCells('C3:Q3');
 
-      // Embed United logo in A1:A3
+      const title = ws.getCell('C1');
+      title.value = 'UNITED LOBBY HUB';
+      title.font = {
+        name: 'Aptos Display',
+        size: 22,
+        bold: true,
+        color: { argb: C.white },
+      };
+      title.alignment = { vertical: 'middle', horizontal: 'left' };
+
+      const subtitle = ws.getCell('C3');
+      subtitle.value = `LHR  |  DAILY OPERATIONS REPORT  |  ${date}`;
+      subtitle.font = {
+        name: 'Aptos',
+        size: 10,
+        color: { argb: 'FFD6E1EF' },
+      };
+      subtitle.alignment = { vertical: 'middle', horizontal: 'left' };
+
       try {
-        const res = await fetch('/united-logo.png');
-        if (res.ok) {
-          const logoBuffer = await res.arrayBuffer();
+        const response = await fetch('/united-logo.png');
+        if (response.ok) {
+          const logoBuffer = await response.arrayBuffer();
           const logoId = wb.addImage({ buffer: logoBuffer, extension: 'png' });
           ws.addImage(logoId, {
-            tl: { col: 0.15, row: 0.15 },
-            ext: { width: 48, height: 48 },
+            tl: { col: 0.22, row: 0.22 },
+            ext: { width: 55, height: 55 },
           });
         }
       } catch {
-        // Continue export even if logo fetch fails offline
+        // Export continues without logo.
       }
 
+      // Executive summary KPI cards (rows 5-6)
+      ws.getRow(4).height = 12;
+
+      const summary = [
+        { label: 'TOTAL STAFF', value: records.length, color: C.navy },
+        { label: 'WORKING', value: records.filter((r) => r.state === 'WORKING').length, color: C.green },
+        { label: 'LEFT EARLY', value: records.filter((r) => r.state === 'LEFT_EARLY').length, color: C.red },
+        {
+          label: 'CORRECTIONS',
+          value: records.reduce((sum, r) => sum + (r.totals?.correctionCount || 0), 0),
+          color: C.amber,
+        },
+      ];
+
+      const groups = [
+        [1, 4],
+        [5, 8],
+        [9, 12],
+        [13, 17],
+      ];
+
+      summary.forEach((item, i) => {
+        const [start, end] = groups[i];
+        ws.mergeCells(5, start, 5, end);
+        ws.mergeCells(6, start, 6, end);
+
+        const labelCell = ws.getCell(5, start);
+        const valueCell = ws.getCell(6, start);
+
+        [labelCell, valueCell].forEach((cell) => {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: C.background },
+          };
+          cell.border = {
+            top: { style: 'thin', color: { argb: C.border } },
+            bottom: { style: 'thin', color: { argb: C.border } },
+            left: { style: 'thin', color: { argb: C.border } },
+            right: { style: 'thin', color: { argb: C.border } },
+          };
+        });
+
+        labelCell.value = item.label;
+        labelCell.font = { name: 'Aptos', size: 9, bold: true, color: { argb: C.muted } };
+        labelCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+        valueCell.value = item.value;
+        valueCell.font = { name: 'Aptos Display', size: 21, bold: true, color: { argb: item.color } };
+        valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      });
+
+      ws.getRow(5).height = 21;
+      ws.getRow(6).height = 34;
+      ws.getRow(7).height = 14;
+
+      // Attendance table header (row 8)
       const headers = [
         'Employee',
         'Username',
@@ -1297,7 +1414,7 @@ function HistoryTab({ areaId }) {
         'Shift',
         'Status',
         'Leave Type',
-        'Login',
+        'Login Time',
         'Logout / Left',
         'Working Time',
         'Lunch Duration',
@@ -1309,36 +1426,45 @@ function HistoryTab({ areaId }) {
         'Total Away Time',
         'Corrections',
       ];
+
       const headerRow = ws.addRow(headers);
-      headerRow.height = 26;
+      headerRow.height = 32;
       headerRow.eachCell((cell) => {
-        cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
         cell.fill = {
           type: 'pattern',
           pattern: 'solid',
-          fgColor: { argb: 'FF007AFF' },
+          fgColor: { argb: C.navyLight },
         };
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        cell.border = {
-          bottom: { style: 'medium', color: { argb: 'FF0051D5' } },
-        };
+        cell.font = { name: 'Aptos', size: 10, bold: true, color: { argb: C.white } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        cell.border = { bottom: { style: 'medium', color: { argb: C.blue } } };
       });
 
+      // Employee records
       records.forEach((r, idx) => {
         const leaveType =
           r.state === 'LEFT_EARLY'
             ? (r.earlyLeaveReason || 'Early Leave')
             : '-';
 
+        const status = (r.state || '')
+          .replaceAll('_', ' ')
+          .toLowerCase()
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+
         const row = ws.addRow([
-          r.name,
-          r.username,
+          r.name || '-',
+          r.username || '-',
           r.designation || 'CSR',
           r.shift || 'Standard',
-          r.state,
+          status,
           leaveType,
           r.loginTime ? fmtTime(r.loginTime) : '-',
-          r.logoutTime ? fmtTime(r.logoutTime) : (r.earlyLeaveTime ? fmtTime(r.earlyLeaveTime) : '-'),
+          r.logoutTime
+            ? fmtTime(r.logoutTime)
+            : r.earlyLeaveTime
+              ? fmtTime(r.earlyLeaveTime)
+              : '-',
           fmtDuration(r.totals?.workingSec),
           fmtDuration(r.totals?.lunchSec),
           r.lunchRecords?.length || 0,
@@ -1349,49 +1475,73 @@ function HistoryTab({ areaId }) {
           fmtDuration(r.totals?.awaySec),
           r.totals?.correctionCount || 0,
         ]);
-        row.height = 22;
-        const bgArgb = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
-        row.eachCell((cell, colNum) => {
-          cell.font = { size: 10, color: { argb: 'FF1E293B' } };
+
+        row.height = 29;
+        const bg = idx % 2 === 0 ? C.white : 'FFF7F9FC';
+
+        row.eachCell((cell, col) => {
           cell.fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: bgArgb },
+            fgColor: { argb: bg },
           };
-          cell.alignment = {
-            vertical: 'middle',
-            horizontal: colNum <= 4 ? 'left' : 'center',
-          };
-          cell.border = {
-            bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-          };
-          if (colNum === 5 && r.state === 'LEFT_EARLY') {
-            cell.font = { bold: true, size: 10, color: { argb: 'FFDC2626' } };
-          } else if (colNum === 6 && leaveType !== '-') {
-            cell.font = { bold: true, size: 10, color: { argb: 'FFD97706' } };
-          }
+          cell.font = { name: 'Aptos', size: 10, color: { argb: C.text } };
+          cell.alignment = { vertical: 'middle', horizontal: col <= 4 ? 'left' : 'center' };
+          cell.border = { bottom: { style: 'hair', color: { argb: C.border } } };
         });
+
+        row.getCell(1).font = { name: 'Aptos', size: 10, bold: true, color: { argb: C.navy } };
+
+        const statusStyles = {
+          WORKING: [C.green, C.greenBg],
+          LEFT_EARLY: [C.red, C.redBg],
+          LOGGED_OUT: [C.grey, C.greyBg],
+          NOT_LOGGED_IN: [C.grey, C.greyBg],
+          LUNCH: [C.amber, C.amberBg],
+          TEA: [C.amber, C.amberBg],
+          LESSON: [C.purple, C.purpleBg],
+        };
+        const [statusColor, statusBg] = statusStyles[r.state] || [C.grey, C.greyBg];
+
+        row.getCell(5).font = { name: 'Aptos', size: 9, bold: true, color: { argb: statusColor } };
+        row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusBg } };
+
+        if (leaveType !== '-') {
+          row.getCell(6).font = { name: 'Aptos', size: 9, bold: true, color: { argb: C.amber } };
+          row.getCell(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C.amberBg } };
+        }
+
+        if ((r.totals?.correctionCount || 0) > 0) {
+          row.getCell(17).font = { name: 'Aptos', size: 10, bold: true, color: { argb: C.amber } };
+        }
       });
 
-      ws.columns.forEach((col, i) => {
-        if (i === 0) {
-          col.width = 24;
-          return;
-        }
-        let maxLen = 13;
-        col.eachCell({ includeEmpty: false }, (cell) => {
-          if (cell.row <= 4) return;
-          const val = cell.value ? String(cell.value) : '';
-          if (val.length + 3 > maxLen) maxLen = val.length + 3;
-        });
-        col.width = Math.min(maxLen, 34);
-      });
+      const lastRow = ws.rowCount;
+      ws.autoFilter = { from: 'A8', to: `Q${Math.max(8, lastRow)}` };
+
+      // Footer
+      const footerRow = lastRow + 2;
+      ws.mergeCells(`A${footerRow}:Q${footerRow}`);
+      const footer = ws.getCell(`A${footerRow}`);
+      footer.value = `UNITED LOBBY HUB (LHR)  |  CONFIDENTIAL — INTERNAL OPERATIONS REPORT  |  Generated ${new Date().toLocaleString()}`;
+      footer.font = { name: 'Aptos', size: 9, italic: true, color: { argb: C.muted } };
+      footer.alignment = { horizontal: 'center', vertical: 'middle' };
+      ws.getRow(footerRow).height = 25;
+
+      ws.pageSetup.printArea = `A1:Q${footerRow}`;
+      ws.headerFooter.oddFooter = '&CUnited Lobby Hub (LHR) | Page &P of &N';
 
       const buffer = await wb.xlsx.writeBuffer();
-      saveAs(new Blob([buffer]), `United-Lobby-Hub-LHR-Report-${date}.xlsx`);
+      saveAs(
+        new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        `United-Lobby-Hub-Operations-${date}.xlsx`
+      );
       fx.success();
     } catch (e) {
-      alert(e.message);
+      console.error('Excel export failed:', e);
+      alert('Could not generate report: ' + e.message);
     }
   };
 
