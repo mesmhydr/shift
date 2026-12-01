@@ -323,6 +323,8 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
 
   // Sheet states
   const [activeLessonEmp, setActiveLessonEmp] = useState(null);
+  const [earlyLeaveSelectEmp, setEarlyLeaveSelectEmp] = useState(null);
+  const [selectedLeaveType, setSelectedLeaveType] = useState(null);
   const [activeEarlyLeaveEmp, setActiveEarlyLeaveEmp] = useState(null);
   const [activeMoreEmp, setActiveMoreEmp] = useState(null);
   const [activeTimelineEmp, setActiveTimelineEmp] = useState(null);
@@ -659,12 +661,129 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
         </NativeActionSheet>
       )}
 
+      {/* MODAL DIALOG: RECORD EARLY LEAVE TYPE */}
+      {earlyLeaveSelectEmp && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            setEarlyLeaveSelectEmp(null);
+            setSelectedLeaveType(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-[20px] p-5 shadow-2xl border border-[#E5E5EA]/80"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4">
+              <h3 className="text-[18px] font-bold tracking-tight text-black">
+                Record Early Leave
+              </h3>
+              <p className="text-[13px] text-[#8E8E93] mt-0.5">
+                Select how {earlyLeaveSelectEmp.name}&apos;s early leave should be recorded.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 mb-5">
+              {[
+                {
+                  id: 'lieu',
+                  title: 'Lieu Leave',
+                  description:
+                    "Deduct the early leave duration from the employee's available/accrued lieu balance.",
+                },
+                {
+                  id: 'unpaid',
+                  title: 'Unpaid Leave',
+                  description: 'Record the early leave duration as unpaid time.',
+                },
+              ].map((opt) => {
+                const isSelected = selectedLeaveType === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      fx.tap();
+                      setSelectedLeaveType(opt.id);
+                    }}
+                    className={`w-full text-left p-3.5 rounded-[14px] border transition-all duration-150 ${
+                      isSelected
+                        ? 'border-[#007AFF] bg-[#007AFF]/[0.06] shadow-[0_0_0_1px_rgba(0,122,255,0.2)]'
+                        : 'border-[#E5E5EA] bg-[#F9F9FB] hover:bg-[#F2F2F7] hover:border-[#D1D1D6]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`text-[15px] font-semibold ${
+                          isSelected ? 'text-[#007AFF]' : 'text-black'
+                        }`}
+                      >
+                        {opt.title}
+                      </span>
+                      <span
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
+                          isSelected
+                            ? 'border-[#007AFF] bg-[#007AFF] text-white'
+                            : 'border-[#C7C7CC] bg-white'
+                        }`}
+                      >
+                        {isSelected && <Check size={12} strokeWidth={3} />}
+                      </span>
+                    </div>
+                    <p className="text-[13px] text-[#8E8E93] mt-1 leading-snug">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  fx.tap();
+                  setEarlyLeaveSelectEmp(null);
+                  setSelectedLeaveType(null);
+                }}
+                className="flex-1 py-2.5 bg-[#F2F2F7] text-[#8E8E93] rounded-[12px] text-[15px] font-medium active:bg-[#E5E5EA] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedLeaveType}
+                onClick={() => {
+                  if (!selectedLeaveType) return;
+                  fx.tap();
+                  const emp = earlyLeaveSelectEmp;
+                  setEarlyLeaveSelectEmp(null);
+                  setActiveEarlyLeaveEmp(emp);
+                }}
+                className={`flex-1 py-2.5 rounded-[12px] text-[15px] font-semibold transition-all ${
+                  selectedLeaveType
+                    ? 'bg-[#007AFF] text-white active:opacity-85'
+                    : 'bg-[#E5E5EA] text-[#AEAEB2] cursor-not-allowed'
+                }`}
+              >
+                Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* NATIVE iOS ACTION SHEET: EARLY LEAVE */}
       {activeEarlyLeaveEmp && (
-        <NativeActionSheet onClose={() => setActiveEarlyLeaveEmp(null)}>
+        <NativeActionSheet
+          onClose={() => {
+            setActiveEarlyLeaveEmp(null);
+            setSelectedLeaveType(null);
+          }}
+        >
           <div className="px-4 py-3 text-center border-b border-[#E5E5EA]">
             <div className="text-[13px] font-semibold text-[#FF3B30] uppercase tracking-wider">
-              Early Leave
+              Early Leave — {selectedLeaveType === 'lieu' ? 'Lieu Leave' : 'Unpaid Leave'}
             </div>
             <div className="text-[13px] text-[#8E8E93] mt-0.5">
               {activeEarlyLeaveEmp.name} will be marked as left early at{' '}
@@ -674,9 +793,13 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
           <button
             onClick={() => {
               handleOptimisticAction(activeEarlyLeaveEmp, 'early_leave', {
-                reason: 'Early Leave / Unpaid',
+                reason:
+                  selectedLeaveType === 'lieu'
+                    ? 'Early Leave / Lieu'
+                    : 'Early Leave / Unpaid',
               });
               setActiveEarlyLeaveEmp(null);
+              setSelectedLeaveType(null);
             }}
             className="w-full py-3.5 text-center text-[20px] text-[#FF3B30] font-semibold active:bg-[#E5E5EA]"
           >
@@ -711,7 +834,8 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
                 onClick={() => {
                   const emp = activeMoreEmp;
                   setActiveMoreEmp(null);
-                  setActiveEarlyLeaveEmp(emp);
+                  setSelectedLeaveType(null);
+                  setEarlyLeaveSelectEmp(emp);
                 }}
                 className="w-full py-3.5 text-center text-[20px] text-[#FF3B30] font-normal active:bg-[#E5E5EA] border-b border-[#E5E5EA]"
               >

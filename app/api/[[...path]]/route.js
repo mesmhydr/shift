@@ -380,13 +380,14 @@ async function handle(request, params, method) {
         id: e.id,
         name: e.name,
         username: e.username || '',
+        designation: e.designation || 'CSR',
         role: e.role,
         shift: e.shift || 'Standard',
       })),
     });
   }
   if (p0 === 'employees' && !p1 && method === 'POST') {
-    const { name, username, shift } = body;
+    const { name, username, shift, designation } = body;
     if (!name || !username) {
       return json({ error: 'Name and Username required' }, 400);
     }
@@ -400,6 +401,7 @@ async function handle(request, params, method) {
       id,
       name: name.trim(),
       username: cleanUsername,
+      designation: designation || 'CSR',
       role: 'employee',
       shift: shift || 'Standard',
       createdAt: new Date(),
@@ -500,6 +502,7 @@ async function handle(request, params, method) {
         id: e.id,
         name: e.name,
         username: e.username,
+        designation: e.designation || 'CSR',
         shift: e.shift || 'Morning Shift',
         state: st.state,
         currentSessionStart: st.currentSessionStart,
@@ -758,6 +761,7 @@ async function handle(request, params, method) {
         employeeId: e.id,
         name: e.name,
         username: e.username,
+        designation: e.designation || 'CSR',
         shift: e.shift || 'Standard',
         state: st.state,
         loginTime: st.loginTime,
