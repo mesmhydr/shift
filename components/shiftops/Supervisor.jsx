@@ -1241,11 +1241,54 @@ function HistoryTab({ areaId }) {
     try {
       const wb = new ExcelJS.Workbook();
       wb.creator = 'United Lobby Hub (LHR)';
-      const ws = wb.addWorksheet('United Lobby Hub Report');
+      const ws = wb.addWorksheet('Operations Report', {
+        views: [{ state: 'frozen', ySplit: 5 }],
+      });
 
-      ws.addRow(['UNITED LOBBY HUB (LHR) OPERATIONS REPORT', '', '', 'Date:', date]);
-      ws.getRow(1).font = { bold: true, size: 13 };
-      ws.addRow([]);
+      const totalCols = 17; // A through Q
+
+      // Modern dark-navy banner header (rows 1-3)
+      ws.mergeCells(1, 2, 2, totalCols);
+      ws.mergeCells(3, 2, 3, totalCols);
+      ws.getRow(1).height = 22;
+      ws.getRow(2).height = 22;
+      ws.getRow(3).height = 18;
+      ws.getRow(4).height = 10;
+
+      for (let r = 1; r <= 3; r++) {
+        for (let c = 1; c <= totalCols; c++) {
+          ws.getCell(r, c).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FF0B1F3A' },
+          };
+        }
+      }
+
+      const titleCell = ws.getCell(1, 2);
+      titleCell.value = 'UNITED LOBBY HUB (LHR) — OPERATIONS REPORT';
+      titleCell.font = { bold: true, size: 15, color: { argb: 'FFFFFFFF' } };
+      titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+      const subCell = ws.getCell(3, 2);
+      subCell.value = `Date: ${date}   •   Total Staff: ${records.length}`;
+      subCell.font = { size: 10, color: { argb: 'FFCBD5E1' } };
+      subCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+      // Embed United logo in A1:A3
+      try {
+        const res = await fetch('/united-logo.png');
+        if (res.ok) {
+          const logoBuffer = await res.arrayBuffer();
+          const logoId = wb.addImage({ buffer: logoBuffer, extension: 'png' });
+          ws.addImage(logoId, {
+            tl: { col: 0.15, row: 0.15 },
+            ext: { width: 48, height: 48 },
+          });
+        }
+      } catch {
+        // Continue export even if logo fetch fails offline
+      }
 
       const headers = [
         'Employee',
@@ -1267,22 +1310,27 @@ function HistoryTab({ areaId }) {
         'Corrections',
       ];
       const headerRow = ws.addRow(headers);
-      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      headerRow.height = 26;
       headerRow.eachCell((cell) => {
+        cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
         cell.fill = {
           type: 'pattern',
           pattern: 'solid',
           fgColor: { argb: 'FF007AFF' },
         };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        cell.border = {
+          bottom: { style: 'medium', color: { argb: 'FF0051D5' } },
+        };
       });
 
-      records.forEach((r) => {
+      records.forEach((r, idx) => {
         const leaveType =
           r.state === 'LEFT_EARLY'
             ? (r.earlyLeaveReason || 'Early Leave')
             : '-';
 
-        ws.addRow([
+        const row = ws.addRow([
           r.name,
           r.username,
           r.designation || 'CSR',
@@ -1301,15 +1349,42 @@ function HistoryTab({ areaId }) {
           fmtDuration(r.totals?.awaySec),
           r.totals?.correctionCount || 0,
         ]);
+        row.height = 22;
+        const bgArgb = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+        row.eachCell((cell, colNum) => {
+          cell.font = { size: 10, color: { argb: 'FF1E293B' } };
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: bgArgb },
+          };
+          cell.alignment = {
+            vertical: 'middle',
+            horizontal: colNum <= 4 ? 'left' : 'center',
+          };
+          cell.border = {
+            bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          };
+          if (colNum === 5 && r.state === 'LEFT_EARLY') {
+            cell.font = { bold: true, size: 10, color: { argb: 'FFDC2626' } };
+          } else if (colNum === 6 && leaveType !== '-') {
+            cell.font = { bold: true, size: 10, color: { argb: 'FFD97706' } };
+          }
+        });
       });
 
-      ws.columns.forEach((col) => {
-        let maxLen = 12;
-        col.eachCell({ includeEmpty: true }, (cell) => {
+      ws.columns.forEach((col, i) => {
+        if (i === 0) {
+          col.width = 24;
+          return;
+        }
+        let maxLen = 13;
+        col.eachCell({ includeEmpty: false }, (cell) => {
+          if (cell.row <= 4) return;
           const val = cell.value ? String(cell.value) : '';
-          if (val.length + 2 > maxLen) maxLen = val.length + 2;
+          if (val.length + 3 > maxLen) maxLen = val.length + 3;
         });
-        col.width = Math.min(maxLen, 36);
+        col.width = Math.min(maxLen, 34);
       });
 
       const buffer = await wb.xlsx.writeBuffer();
