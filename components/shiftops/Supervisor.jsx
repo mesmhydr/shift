@@ -297,12 +297,16 @@ function EmployeeRow({
             </div>
             <button
               onClick={() => {
+                const actionLabel = state === 'LEFT_EARLY' ? 'early leave' : 'logout';
+                if (!window.confirm(`Undo ${actionLabel} for ${emp.name} and reopen their shift?`)) {
+                  return;
+                }
                 if (state === 'LEFT_EARLY') onAction(emp, 'early_leave_undo');
                 else onAction(emp, 'logout_undo');
               }}
               className="px-3 py-1.5 bg-[#F2F2F7] text-[#007AFF] rounded-[8px] text-[13px] font-semibold active:bg-[#E5E5EA]"
             >
-              Undo / Reopen
+              Undo
             </button>
           </div>
         )}
@@ -1240,33 +1244,72 @@ function HistoryTab({ areaId }) {
       const ws = wb.addWorksheet('United Lobby Hub Report');
 
       ws.addRow(['UNITED LOBBY HUB (LHR) OPERATIONS REPORT', '', '', 'Date:', date]);
+      ws.getRow(1).font = { bold: true, size: 13 };
       ws.addRow([]);
-      ws.addRow([
+
+      const headers = [
         'Employee',
         'Username',
+        'Designation',
+        'Shift',
         'Status',
+        'Leave Type',
         'Login',
         'Logout / Left',
         'Working Time',
         'Lunch Duration',
+        'Lunch Count',
         'Tea Duration',
+        'Tea Count',
         'Lesson Duration',
+        'Lesson Count',
+        'Total Away Time',
         'Corrections',
-      ]);
+      ];
+      const headerRow = ws.addRow(headers);
+      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      headerRow.eachCell((cell) => {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF007AFF' },
+        };
+      });
 
       records.forEach((r) => {
+        const leaveType =
+          r.state === 'LEFT_EARLY'
+            ? (r.earlyLeaveReason || 'Early Leave')
+            : '-';
+
         ws.addRow([
           r.name,
           r.username,
+          r.designation || 'CSR',
+          r.shift || 'Standard',
           r.state,
+          leaveType,
           r.loginTime ? fmtTime(r.loginTime) : '-',
           r.logoutTime ? fmtTime(r.logoutTime) : (r.earlyLeaveTime ? fmtTime(r.earlyLeaveTime) : '-'),
           fmtDuration(r.totals?.workingSec),
           fmtDuration(r.totals?.lunchSec),
+          r.lunchRecords?.length || 0,
           fmtDuration(r.totals?.teaSec),
+          r.teaRecords?.length || 0,
           fmtDuration(r.totals?.lessonSec),
+          r.lessonRecords?.length || 0,
+          fmtDuration(r.totals?.awaySec),
           r.totals?.correctionCount || 0,
         ]);
+      });
+
+      ws.columns.forEach((col) => {
+        let maxLen = 12;
+        col.eachCell({ includeEmpty: true }, (cell) => {
+          const val = cell.value ? String(cell.value) : '';
+          if (val.length + 2 > maxLen) maxLen = val.length + 2;
+        });
+        col.width = Math.min(maxLen, 36);
       });
 
       const buffer = await wb.xlsx.writeBuffer();
