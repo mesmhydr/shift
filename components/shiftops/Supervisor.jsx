@@ -744,7 +744,6 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
         <GlassSearch
           label="Search employees"
           placeholder="Search"
-          material="clear"
           className="w-full"
           layers={[
             {
