@@ -36,14 +36,14 @@ export default function Login({ onLogin }) {
     <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: '#F2F2F7' }}>
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center mb-8">
-          <img
-            src="/united-logo.png"
-            alt="United Lobby Hub (LHR)"
-            className="w-16 h-16 rounded-2xl mb-4 object-cover"
-            style={{ boxShadow: '0 8px 24px rgba(1, 3, 196, 0.18)' }}
-          />
+          <div
+            className="w-16 h-16 rounded-2xl mb-4 bg-[#007AFF] text-white flex items-center justify-center font-display text-[22px] font-bold tracking-tight"
+            style={{ boxShadow: '0 8px 24px rgba(0, 122, 255, 0.24)' }}
+          >
+            SO
+          </div>
           <h1 className="font-display text-[26px] font-bold tracking-tight text-[#1D1D1F] text-center">
-            United Lobby Hub (LHR)
+            ShiftOps
           </h1>
           <p className="text-[15px] font-medium text-[#8E8E93] mt-1 text-center">
             Supervisor Operations Console

@@ -35,13 +35,13 @@ const sfProRounded = localFont({
 });
 
 export const metadata = {
-  title: 'United Lobby Hub (LHR)',
-  description: 'Operations management for United Airlines Lobby Hub (LHR)',
+  title: 'ShiftOps',
+  description: 'Operations management for ShiftOps',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'United Lobby Hub (LHR)',
+    title: 'ShiftOps',
   },
   icons: {
     icon: [
@@ -78,12 +78,10 @@ export default function RootLayout({ children }) {
         <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.webmanifest" />
-        <link rel="preload" href="/splash.png" as="image" />
-        <link rel="apple-touch-startup-image" href="/splash.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <meta name="apple-mobile-web-app-title" content="United Lobby Hub (LHR)" />
-        <meta name="theme-color" content="#0103C4" />
+        <meta name="apple-mobile-web-app-title" content="ShiftOps" />
+        <meta name="theme-color" content="#007AFF" />
       </head>
       <body className="antialiased" style={{ background: '#F5F5F7' }}>
         {children}

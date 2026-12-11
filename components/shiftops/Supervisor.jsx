@@ -1528,7 +1528,7 @@ function HistoryTab({ areaId }) {
     fx.tap();
     try {
       const wb = new ExcelJS.Workbook();
-      wb.creator = 'United Lobby Hub (LHR)';
+      wb.creator = 'ShiftOps';
       wb.subject = 'Daily Workforce Operations Report';
       wb.title = `Operations Report - ${date}`;
       wb.created = new Date();
@@ -1606,7 +1606,7 @@ function HistoryTab({ areaId }) {
       ws.mergeCells('C3:Q3');
 
       const title = ws.getCell('C1');
-      title.value = 'UNITED LOBBY HUB';
+      title.value = 'SHIFTOPS';
       title.font = {
         name: 'Aptos Display',
         size: 22,
@@ -1625,7 +1625,7 @@ function HistoryTab({ areaId }) {
       subtitle.alignment = { vertical: 'middle', horizontal: 'left' };
 
       try {
-        const response = await fetch('/united-logo.png');
+        const response = await fetch('/apple-touch-icon.png');
         if (response.ok) {
           const logoBuffer = await response.arrayBuffer();
           const logoId = wb.addImage({ buffer: logoBuffer, extension: 'png' });
@@ -1811,20 +1811,20 @@ function HistoryTab({ areaId }) {
       const footerRow = lastRow + 2;
       ws.mergeCells(`A${footerRow}:Q${footerRow}`);
       const footer = ws.getCell(`A${footerRow}`);
-      footer.value = `UNITED LOBBY HUB (LHR)  |  CONFIDENTIAL — INTERNAL OPERATIONS REPORT  |  Generated ${new Date().toLocaleString()}`;
+      footer.value = `SHIFTOPS  |  CONFIDENTIAL — INTERNAL OPERATIONS REPORT  |  Generated ${new Date().toLocaleString()}`;
       footer.font = { name: 'Aptos', size: 9, italic: true, color: { argb: C.muted } };
       footer.alignment = { horizontal: 'center', vertical: 'middle' };
       ws.getRow(footerRow).height = 25;
 
       ws.pageSetup.printArea = `A1:Q${footerRow}`;
-      ws.headerFooter.oddFooter = '&CUnited Lobby Hub (LHR) | Page &P of &N';
+      ws.headerFooter.oddFooter = '&CShiftOps | Page &P of &N';
 
       const buffer = await wb.xlsx.writeBuffer();
       saveAs(
         new Blob([buffer], {
           type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         }),
-        `United-Lobby-Hub-Operations-${date}.xlsx`
+        `ShiftOps-Operations-${date}.xlsx`
       );
       fx.success();
     } catch (e) {
@@ -2056,12 +2056,10 @@ function SettingsTab({ user, onLogout, refreshArea }) {
 
       {/* App Branding */}
       <div className="mt-8 mb-4 flex flex-col items-center justify-center gap-2">
-        <img
-          src="/united-logo.png"
-          alt="United Lobby Hub (LHR)"
-          className="w-10 h-10 rounded-xl shadow-xs object-cover"
-        />
-        <div className="text-[13px] font-medium text-[#8E8E93]">United Lobby Hub (LHR)</div>
+        <div className="w-10 h-10 rounded-xl bg-[#007AFF] text-white flex items-center justify-center font-bold text-[15px] shadow-sm">
+          SO
+        </div>
+        <div className="text-[13px] font-medium text-[#8E8E93]">ShiftOps</div>
       </div>
 
       {showAddEmp && (

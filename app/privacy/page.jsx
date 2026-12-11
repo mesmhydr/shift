@@ -19,7 +19,7 @@ export default function PrivacyPolicy() {
             </h2>
 
             <p>
-              United Lobby Hub (LHR) stores employee information such as names,
+              ShiftOps stores employee information such as names,
               email addresses, departments, roles, break history,
               roster schedules and application settings in order
               to manage workplace operations.
@@ -56,7 +56,7 @@ export default function PrivacyPolicy() {
             </h2>
 
             <p>
-              United Lobby Hub (LHR) may use trusted third-party services such as
+              ShiftOps may use trusted third-party services such as
               hosting providers, databases and authentication services
               to operate the application.
             </p>

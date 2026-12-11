@@ -56,7 +56,7 @@ async function getSettings() {
     const area = await db.collection('areas').findOne({});
     s = {
       id: 'global',
-      organizationName: 'United Lobby Hub (LHR)',
+      organizationName: 'ShiftOps',
       supervisorName: 'Supervisor',
       currentAreaId: area?.id || null,
       hapticsEnabled: true,
@@ -305,7 +305,7 @@ async function handle(request, params, method) {
     }
 
     if (user.role !== 'supervisor') {
-      return json({ error: 'United Lobby Hub (LHR) is for supervisors and administrators only. Employees are managed by supervisors.' }, 403);
+      return json({ error: 'ShiftOps is for supervisors and administrators only. Employees are managed by supervisors.' }, 403);
     }
 
     const token = newToken();
