@@ -272,19 +272,12 @@ function EmployeeRow({
         )}
 
         {state === 'NOT_LOGGED_IN' && confirmingLogin && (
-          <GlassSlideToConfirm
-            size="md"
-            className="w-full"
-            fillClassName="bg-[#007AFF] text-white"
-            pendingLabel="Logging In"
-            successLabel="Logged In"
+          <SlideToConfirmPill
             onConfirm={async () => {
               await onAction(emp, 'login');
               setConfirmingLogin(false);
             }}
-          >
-            Slide to Log In
-          </GlassSlideToConfirm>
+          />
         )}
 
         {state === 'WORKING' && (
@@ -359,6 +352,79 @@ function EmployeeRow({
 }
 
 // ============================================================================
+function SlideToConfirmPill({ onConfirm }) {
+  const trackRef = useRef(null);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [pending, setPending] = useState(false);
+  const startXRef = useRef(0);
+  const maxXRef = useRef(0);
+
+  const handlePointerDown = (e) => {
+    if (pending) return;
+    const track = trackRef.current;
+    if (!track) return;
+    maxXRef.current = Math.max(0, track.clientWidth - 48);
+    startXRef.current = e.clientX - dragX;
+    setDragging(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e) => {
+    if (!dragging || pending) return;
+    const next = Math.max(0, Math.min(maxXRef.current, e.clientX - startXRef.current));
+    setDragX(next);
+  };
+
+  const handlePointerUp = async () => {
+    if (!dragging || pending) return;
+    setDragging(false);
+    if (maxXRef.current > 0 && dragX >= maxXRef.current * 0.78) {
+      setDragX(maxXRef.current);
+      setPending(true);
+      try {
+        await onConfirm();
+      } finally {
+        setPending(false);
+        setDragX(0);
+      }
+    } else {
+      setDragX(0);
+    }
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      className="relative w-full h-11 rounded-full bg-[#007AFF]/12 border border-[#007AFF]/20 overflow-hidden select-none flex items-center justify-center touch-none"
+    >
+      <div
+        className="absolute inset-y-0 left-0 bg-[#007AFF] rounded-full transition-all"
+        style={{
+          width: dragX > 0 ? `${dragX + 44}px` : '0px',
+          transitionDuration: dragging ? '0ms' : '220ms',
+        }}
+      />
+      <span className="relative z-10 text-[14px] font-semibold text-[#007AFF] pointer-events-none">
+        {pending ? 'Logging In…' : 'Slide to Log In'}
+      </span>
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        style={{
+          transform: `translateX(${dragX}px)`,
+          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+        }}
+        className="absolute left-1 top-1 w-9 h-9 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.16)] flex items-center justify-center text-[#007AFF] cursor-grab active:cursor-grabbing z-20"
+      >
+        <ChevronRight size={18} strokeWidth={2.5} />
+      </div>
+    </div>
+  );
+}
+
 // TAB 1: TODAY (ZERO DELAY OPTIMISTIC OPERATIONS)
 // ============================================================================
 function TodayTab({ currentAreaId, areas, onSwitchArea }) {
