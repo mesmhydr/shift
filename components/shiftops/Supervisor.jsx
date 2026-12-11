@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { todayStr } from '@/lib/date';
@@ -354,6 +354,61 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
   const [activeTimelineEmp, setActiveTimelineEmp] = useState(null);
 
   const now = useFastClock(serverOffset);
+  const notifiedOvertimeRef = useRef(new Set());
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  );
+  const [overtimeAlerts, setOvertimeAlerts] = useState([]);
+
+  const requestNotifPermission = async () => {
+    if (typeof Notification === 'undefined') return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!data?.employees?.length) return;
+    const labels = { LUNCH: 'Lunch', TEA: 'Tea', LESSON: 'Lesson' };
+    for (const emp of data.employees) {
+      if (!['LUNCH', 'TEA', 'LESSON'].includes(emp.state)) continue;
+      if (!emp.currentSessionStart || !emp.currentExpectedDurationMin) continue;
+      const startMs = new Date(emp.currentSessionStart).getTime();
+      const elapsedSec = Math.floor((now - startMs) / 1000);
+      const limitSec = emp.currentExpectedDurationMin * 60;
+      if (elapsedSec <= limitSec) continue;
+
+      const key = `${emp.id}-${emp.currentSessionStart}`;
+      if (notifiedOvertimeRef.current.has(key)) continue;
+      notifiedOvertimeRef.current.add(key);
+
+      const typeLabel = labels[emp.state] || emp.state;
+      const title = `${emp.name} exceeded ${typeLabel} time`;
+      const body = `Expected ${emp.currentExpectedDurationMin}m — still away.`;
+
+      fx.tap();
+      setOvertimeAlerts((prev) => [{ key, title, body }, ...prev].slice(0, 3));
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) =>
+              reg.showNotification(title, {
+                body,
+                icon: '/apple-touch-icon.png',
+                badge: '/favicon-32x32.png',
+                tag: key,
+                renotify: true,
+              })
+            )
+            .catch(() => new Notification(title, { body }));
+        } else {
+          new Notification(title, { body });
+        }
+      }
+    }
+  }, [now, data?.employees]);
 
   const loadData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -620,6 +675,37 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
 
       {/* Employee List */}
       <div className="mt-4 px-4 space-y-3">
+        {notifPermission === 'default' && (
+          <div className="bg-white rounded-[14px] p-3 flex items-center justify-between shadow-[0_1px_3px_rgba(0,0,0,0.04)] border border-[#E5E5EA]/70">
+            <div className="text-[13px] text-[#1D1D1F]">
+              <span className="font-semibold">Overtime Alerts:</span> Enable notifications for iPhone PWA.
+            </div>
+            <button
+              onClick={requestNotifPermission}
+              className="ml-3 shrink-0 px-3 py-1.5 bg-[#007AFF] text-white rounded-full text-[12px] font-semibold active:opacity-80"
+            >
+              Enable
+            </button>
+          </div>
+        )}
+
+        {overtimeAlerts.map((alert) => (
+          <div
+            key={alert.key}
+            className="bg-[#FF3B30]/10 border border-[#FF3B30]/25 rounded-[14px] p-3 flex items-center justify-between"
+          >
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[#FF3B30] truncate">{alert.title}</div>
+              <div className="text-[12px] text-[#1D1D1F]/70">{alert.body}</div>
+            </div>
+            <button
+              onClick={() => setOvertimeAlerts((prev) => prev.filter((a) => a.key !== alert.key))}
+              className="ml-3 shrink-0 text-[12px] font-semibold text-[#FF3B30] px-2 py-1"
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
         {loading && !data && (
           <div className="py-12 text-center text-[#8E8E93] text-[14px]">
             Loading today…
