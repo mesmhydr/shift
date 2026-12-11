@@ -354,42 +354,59 @@ function EmployeeRow({
 // ============================================================================
 function SlideToConfirmPill({ onConfirm }) {
   const trackRef = useRef(null);
-  const [dragX, setDragX] = useState(0);
-  const [dragging, setDragging] = useState(false);
+  const thumbRef = useRef(null);
+  const fillRef = useRef(null);
   const [pending, setPending] = useState(false);
-  const startXRef = useRef(0);
-  const maxXRef = useRef(0);
+  const dragState = useRef({ active: false, startX: 0, currentX: 0, maxX: 0 });
+
+  const applyTransform = (x, animate) => {
+    const thumb = thumbRef.current;
+    const fill = fillRef.current;
+    if (thumb) {
+      thumb.style.transition = animate ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      thumb.style.transform = `translate3d(${x}px, 0, 0)`;
+    }
+    if (fill) {
+      fill.style.transition = animate ? 'width 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      fill.style.width = x > 0 ? `${x + 44}px` : '0px';
+    }
+  };
 
   const handlePointerDown = (e) => {
     if (pending) return;
     const track = trackRef.current;
     if (!track) return;
-    maxXRef.current = Math.max(0, track.clientWidth - 48);
-    startXRef.current = e.clientX - dragX;
-    setDragging(true);
+    dragState.current.maxX = Math.max(0, track.clientWidth - 48);
+    dragState.current.startX = e.clientX - dragState.current.currentX;
+    dragState.current.active = true;
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handlePointerMove = (e) => {
-    if (!dragging || pending) return;
-    const next = Math.max(0, Math.min(maxXRef.current, e.clientX - startXRef.current));
-    setDragX(next);
+    if (!dragState.current.active || pending) return;
+    const next = Math.max(0, Math.min(dragState.current.maxX, e.clientX - dragState.current.startX));
+    dragState.current.currentX = next;
+    applyTransform(next, false);
   };
 
   const handlePointerUp = async () => {
-    if (!dragging || pending) return;
-    setDragging(false);
-    if (maxXRef.current > 0 && dragX >= maxXRef.current * 0.78) {
-      setDragX(maxXRef.current);
+    if (!dragState.current.active || pending) return;
+    dragState.current.active = false;
+    const { currentX, maxX } = dragState.current;
+    if (maxX > 0 && currentX >= maxX * 0.75) {
+      dragState.current.currentX = maxX;
+      applyTransform(maxX, true);
       setPending(true);
       try {
         await onConfirm();
       } finally {
         setPending(false);
-        setDragX(0);
+        dragState.current.currentX = 0;
+        applyTransform(0, true);
       }
     } else {
-      setDragX(0);
+      dragState.current.currentX = 0;
+      applyTransform(0, true);
     }
   };
 
@@ -399,25 +416,21 @@ function SlideToConfirmPill({ onConfirm }) {
       className="relative w-full h-11 rounded-full bg-[#007AFF]/12 border border-[#007AFF]/20 overflow-hidden select-none flex items-center justify-center touch-none"
     >
       <div
-        className="absolute inset-y-0 left-0 bg-[#007AFF] rounded-full transition-all"
-        style={{
-          width: dragX > 0 ? `${dragX + 44}px` : '0px',
-          transitionDuration: dragging ? '0ms' : '220ms',
-        }}
+        ref={fillRef}
+        className="absolute inset-y-0 left-0 bg-[#007AFF] rounded-full"
+        style={{ width: '0px' }}
       />
       <span className="relative z-10 text-[14px] font-semibold text-[#007AFF] pointer-events-none">
         {pending ? 'Logging In…' : 'Slide to Log In'}
       </span>
       <div
+        ref={thumbRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        style={{
-          transform: `translateX(${dragX}px)`,
-          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-        }}
-        className="absolute left-1 top-1 w-9 h-9 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.16)] flex items-center justify-center text-[#007AFF] cursor-grab active:cursor-grabbing z-20"
+        style={{ transform: 'translate3d(0px, 0, 0)' }}
+        className="absolute left-1 top-1 w-9 h-9 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.16)] flex items-center justify-center text-[#007AFF] cursor-grab active:cursor-grabbing z-20 will-change-transform"
       >
         <ChevronRight size={18} strokeWidth={2.5} />
       </div>
