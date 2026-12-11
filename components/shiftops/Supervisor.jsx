@@ -17,6 +17,7 @@ import {
 } from '@/components/liquid-glass/glass-menu';
 import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
+import { GlassSlideToConfirm } from '@/components/liquid-glass/glass-slide-to-confirm';
 import {
   Clock3,
   CalendarDays,
@@ -103,6 +104,7 @@ function EmployeeRow({
   onOpenTimeline,
 }) {
   const { state, currentSessionStart, currentExpectedDurationMin, totals } = emp;
+  const [confirmingLogin, setConfirmingLogin] = useState(false);
 
   // Status indicator
   const renderStatus = () => {
@@ -256,16 +258,31 @@ function EmployeeRow({
 
       {/* Action Buttons */}
       <div className="mt-3">
-        {state === 'NOT_LOGGED_IN' && (
-          <GlassActionButton
-            material="tinted"
-            className="w-full bg-[#007AFF] text-white"
-            pendingLabel="Logging In"
-            successLabel="Logged In"
-            onAction={() => onAction(emp, 'login')}
+        {state === 'NOT_LOGGED_IN' && !confirmingLogin && (
+          <button
+            onClick={() => {
+              fx.tap();
+              setConfirmingLogin(true);
+            }}
+            className="w-full h-11 rounded-full bg-[#007AFF] text-white text-[15px] font-semibold shadow-[0_4px_14px_rgba(0,122,255,0.28)] active:scale-[0.98] transition-all flex items-center justify-center"
           >
             Log In
-          </GlassActionButton>
+          </button>
+        )}
+
+        {state === 'NOT_LOGGED_IN' && confirmingLogin && (
+          <GlassSlideToConfirm
+            size="md"
+            fillClassName="bg-[#007AFF] text-white"
+            pendingLabel="Logging In"
+            successLabel="Logged In"
+            onConfirm={async () => {
+              await onAction(emp, 'login');
+              setConfirmingLogin(false);
+            }}
+          >
+            Slide to Log In
+          </GlassSlideToConfirm>
         )}
 
         {state === 'WORKING' && (
@@ -637,6 +654,7 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
         <GlassSearch
           label="Search employees"
           placeholder="Search"
+          className="w-full rounded-full bg-black/[0.04]"
           layers={[
             {
               value: 'employees',
