@@ -274,6 +274,7 @@ function EmployeeRow({
         {state === 'NOT_LOGGED_IN' && confirmingLogin && (
           <GlassSlideToConfirm
             size="md"
+            className="w-full"
             fillClassName="bg-[#007AFF] text-white"
             pendingLabel="Logging In"
             successLabel="Logged In"
