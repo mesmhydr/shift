@@ -272,16 +272,23 @@ function EmployeeRow({
         )}
 
         {state === 'NOT_LOGGED_IN' && confirmingLogin && (
-          <SlideToConfirmPill
+          <GlassSlideToConfirm
+            size="md"
+            className="w-full"
+            fillClassName="bg-[#007AFF] text-white"
+            pendingLabel="Logging In"
+            successLabel="Logged In"
             onConfirm={async () => {
               await onAction(emp, 'login');
               setConfirmingLogin(false);
             }}
-          />
+          >
+            Slide to Log In
+          </GlassSlideToConfirm>
         )}
 
         {state === 'WORKING' && (
-          <div className="transition-all duration-300 ease-out animate-in fade-in zoom-in-95">
+          <div className="transition-all duration-500 ease-out animate-in fade-in zoom-in-95">
             <GlassButtonGroup aria-label="Employee actions" className="w-full [&_[role=button]]:flex-1">
             <GlassButtonGroupItem onClick={() => onAction(emp, 'lunch_start')}>
               <Utensils size={15} strokeWidth={2} />
