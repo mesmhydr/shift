@@ -18,6 +18,7 @@ import {
 import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
 import { GlassSlideToConfirm } from '@/components/liquid-glass/glass-slide-to-confirm';
+import { Switch } from '@/components/liquid-glass/controls/Switch';
 import {
   Clock3,
   CalendarDays,
@@ -1827,30 +1828,52 @@ function SettingsTab({ user, onLogout, refreshArea }) {
       <div className="mx-4 mt-1.5 bg-white rounded-[14px] border border-[#E5E5EA] divide-y divide-[#E5E5EA] overflow-hidden">
         <div className="px-4 py-3.5 flex items-center justify-between">
           <span className="text-[16px] text-black">Haptic Feedback</span>
-          <input
-            type="checkbox"
+          <Switch
+            size="sm"
             checked={hap}
-            onChange={(e) => {
-              const val = e.target.checked;
+            onChange={(val) => {
               setHap(val);
               setHaptics(val);
               if (val) fx.success();
             }}
-            className="w-5 h-5 accent-[#007AFF]"
           />
         </div>
         <div className="px-4 py-3.5 flex items-center justify-between">
           <span className="text-[16px] text-black">Sound Effects</span>
-          <input
-            type="checkbox"
+          <Switch
+            size="sm"
             checked={snd}
-            onChange={(e) => {
-              const val = e.target.checked;
+            onChange={(val) => {
               setSnd(val);
               setSounds(val);
               if (val) fx.success();
             }}
-            className="w-5 h-5 accent-[#007AFF]"
+          />
+        </div>
+        <div className="px-4 py-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[16px] text-black">Notifications</div>
+            <div className="text-[12px] text-[#8E8E93]">
+              {typeof Notification === 'undefined'
+                ? 'Requires iPhone Home Screen PWA'
+                : Notification.permission === 'granted'
+                ? 'Overtime alerts enabled'
+                : Notification.permission === 'denied'
+                ? 'Blocked in iOS Settings'
+                : 'Tap to enable overtime alerts'}
+            </div>
+          </div>
+          <Switch
+            size="sm"
+            checked={typeof Notification !== 'undefined' && Notification.permission === 'granted'}
+            disabled={typeof Notification === 'undefined' || Notification.permission === 'denied'}
+            onChange={async (val) => {
+              if (!val || typeof Notification === 'undefined') return;
+              try {
+                const perm = await Notification.requestPermission();
+                if (perm === 'granted') fx.success();
+              } catch {}
+            }}
           />
         </div>
       </div>
