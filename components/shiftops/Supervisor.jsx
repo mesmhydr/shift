@@ -92,6 +92,29 @@ function elapsedSec(startAt, now) {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
+function getInitials(name) {
+  if (!name) return '?';
+  const parts = String(name).trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function getAvatarTone(state) {
+  switch (state) {
+    case 'WORKING':
+      return 'bg-[#34C759]/12 text-[#248A3D]';
+    case 'LUNCH':
+    case 'TEA':
+      return 'bg-[#FF9500]/12 text-[#C96A00]';
+    case 'LESSON':
+      return 'bg-[#AF52DE]/12 text-[#8944AB]';
+    case 'LEFT_EARLY':
+      return 'bg-[#FF3B30]/12 text-[#D70015]';
+    default:
+      return 'bg-[#007AFF]/[0.08] text-[#007AFF]';
+  }
+}
+
 // ============================================================================
 // APPLE RESTRAINED EMPLOYEE CARD
 // ============================================================================
@@ -206,29 +229,41 @@ function EmployeeRow({
   };
 
   return (
-    <div className="bg-white rounded-[16px] p-4 border border-[#E5E5EA]/70 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    <div
+      className="bg-white rounded-2xl p-4 border border-black/[0.04] transition-shadow"
+      style={{ boxShadow: '0 2px 12px rgba(0, 0, 0, 0.03)' }}
+    >
       {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="text-[17px] font-semibold text-black tracking-tight flex items-center gap-1.5">
-            {emp.name}
-            {totals?.correctionCount > 0 && (
-              <span className="text-[10px] text-[#FF9500] font-medium bg-[#FF9500]/10 px-1.5 py-0.5 rounded-full">
-                {totals.correctionCount} corr
-              </span>
-            )}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-10 h-10 rounded-full shrink-0 flex items-center justify-center font-display text-[13px] font-bold tracking-tight ${getAvatarTone(
+              state
+            )}`}
+          >
+            {getInitials(emp.name)}
           </div>
-          <div className="text-[13px] text-[#8E8E93] mt-0.5">
-            {emp.shift || 'Morning Shift'} · @{emp.username}
+          <div className="min-w-0">
+            <div className="font-display text-[17px] font-semibold text-[#1D1D1F] tracking-tight flex items-center gap-1.5 truncate">
+              <span className="truncate">{emp.name}</span>
+              {totals?.correctionCount > 0 && (
+                <span className="font-rounded text-[10px] text-[#FF9500] font-semibold bg-[#FF9500]/10 px-1.5 py-0.5 rounded-full shrink-0">
+                  {totals.correctionCount} corr
+                </span>
+              )}
+            </div>
+            <div className="text-[13px] text-[#8E8E93] mt-0.5 truncate">
+              {emp.designation || 'CSR'} · {emp.shift || 'Morning Shift'} · @{emp.username}
+            </div>
           </div>
         </div>
 
         <GlassMenu>
           <GlassMenuTrigger
             aria-label="More options"
-            className="w-9 h-8 px-0 text-[#8E8E93]"
+            className="w-10 h-10 px-0 text-[#8E8E93]"
           >
-            <MoreHorizontal size={16} />
+            <MoreHorizontal size={18} />
           </GlassMenuTrigger>
           <GlassMenuContent align="end">
             {state === 'WORKING' && (
@@ -720,14 +755,61 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
             </select>
           </div>
         </div>
-        <h1 className="text-[34px] font-bold tracking-tight text-black mt-0.5">
+        <h1 className="font-display text-[34px] font-bold tracking-tight text-[#1D1D1F] mt-0.5">
           Today
         </h1>
         {data?.summary && (
-          <div className="text-[13px] text-[#8E8E93] mt-0.5">
-            {data.summary.totalScheduled} scheduled · {data.summary.working} working ·{' '}
-            {data.summary.lunch + data.summary.tea + data.summary.lesson} away ·{' '}
-            {data.summary.loggedOut + data.summary.leftEarly} completed
+          <div className="grid grid-cols-4 gap-2 mt-3">
+            {[
+              {
+                key: 'ALL',
+                label: 'Scheduled',
+                value: data.summary.totalScheduled,
+                accent: 'text-[#1D1D1F]',
+              },
+              {
+                key: 'WORKING',
+                label: 'Working',
+                value: data.summary.working,
+                accent: 'text-[#248A3D]',
+              },
+              {
+                key: 'AWAY',
+                label: 'Away',
+                value: data.summary.lunch + data.summary.tea + data.summary.lesson,
+                accent: 'text-[#C96A00]',
+              },
+              {
+                key: 'OUT',
+                label: 'Done',
+                value: data.summary.loggedOut + data.summary.leftEarly,
+                accent: 'text-[#007AFF]',
+              },
+            ].map((stat) => {
+              const selected = filterState === stat.key;
+              return (
+                <button
+                  key={stat.key}
+                  type="button"
+                  onClick={() => {
+                    fx.tap();
+                    setFilterState(stat.key);
+                  }}
+                  className={`rounded-2xl px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.97] border ${
+                    selected
+                      ? 'bg-white border-[#007AFF]/30 shadow-[0_4px_12px_rgba(0,122,255,0.08)]'
+                      : 'bg-white/75 border-black/[0.04] shadow-[0_1px_4px_rgba(0,0,0,0.02)]'
+                  }`}
+                >
+                  <div className={`font-display text-[18px] font-bold tabular-nums leading-tight ${stat.accent}`}>
+                    {stat.value}
+                  </div>
+                  <div className="text-[11px] font-medium text-[#8E8E93] mt-0.5 truncate">
+                    {stat.label}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -813,16 +895,30 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
           </div>
         ))}
         {loading && !data && (
-          <div className="py-12 text-center text-[#8E8E93] text-[14px]">
-            Loading today…
+          <div
+            className="bg-white rounded-2xl p-8 text-center border border-black/[0.04]"
+            style={{ boxShadow: '0 2px 12px rgba(0, 0, 0, 0.03)' }}
+          >
+            <div className="w-6 h-6 rounded-full border-2 border-[#007AFF] border-t-transparent animate-spin mx-auto mb-3" />
+            <div className="text-[14px] font-medium text-[#8E8E93]">Loading today&apos;s operations…</div>
           </div>
         )}
 
         {!loading && filteredEmployees.length === 0 && (
-          <div className="py-12 text-center text-[#8E8E93]">
-            <div className="text-[16px] font-semibold text-black">No Employees</div>
-            <div className="text-[13px] text-[#8E8E93] mt-1">
-              Assign employees for today in the Roster tab.
+          <div
+            className="bg-white rounded-2xl p-8 text-center border border-black/[0.04]"
+            style={{ boxShadow: '0 2px 12px rgba(0, 0, 0, 0.03)' }}
+          >
+            <div className="w-11 h-11 rounded-full bg-[#007AFF]/[0.08] text-[#007AFF] flex items-center justify-center mx-auto mb-3">
+              <Clock3 size={20} />
+            </div>
+            <div className="font-display text-[17px] font-semibold text-[#1D1D1F]">
+              {searchQuery ? 'No Matching Employees' : 'No Employees Scheduled'}
+            </div>
+            <div className="text-[13px] text-[#8E8E93] mt-1 max-w-[240px] mx-auto">
+              {searchQuery
+                ? 'Try clearing your search or switching status filters.'
+                : 'Assign CSRs for today in the Roster tab to begin tracking.'}
             </div>
           </div>
         )}
@@ -1799,14 +1895,25 @@ function HistoryTab({ areaId }) {
           </div>
         )}
         {records.map((r, idx) => (
-          <div key={idx} className="p-4 flex items-center justify-between">
-            <div>
-              <div className="text-[16px] font-semibold text-black">{r.name}</div>
-              <div className="text-[12px] text-[#8E8E93] mt-0.5">
-                Work: {fmtDuration(r.totals?.workingSec)} · Lunch: {fmtDuration(r.totals?.lunchSec)} · Tea: {fmtDuration(r.totals?.teaSec)}
+          <div key={idx} className="p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-display text-[12px] font-bold ${getAvatarTone(
+                  r.state
+                )}`}
+              >
+                {getInitials(r.name)}
+              </div>
+              <div className="min-w-0">
+                <div className="font-display text-[16px] font-semibold text-[#1D1D1F] truncate">
+                  {r.name}
+                </div>
+                <div className="text-[12px] text-[#8E8E93] mt-0.5 tabular-nums truncate">
+                  Work: {fmtDuration(r.totals?.workingSec)} · Lunch: {fmtDuration(r.totals?.lunchSec)} · Tea: {fmtDuration(r.totals?.teaSec)}
+                </div>
               </div>
             </div>
-            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full bg-[#F2F2F7] text-black">
+            <span className="font-rounded text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#F2F2F7] text-[#1D1D1F] shrink-0">
               {r.state}
             </span>
           </div>

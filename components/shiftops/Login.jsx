@@ -33,25 +33,34 @@ export default function Login({ onLogin }) {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: '#F5F5F7' }}>
+    <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: '#F2F2F7' }}>
       <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center mb-10">
+        <div className="flex flex-col items-center mb-8">
           <img
             src="/united-logo.png"
             alt="United Lobby Hub (LHR)"
-            className="w-16 h-16 rounded-2xl mb-4 shadow-sm object-cover"
+            className="w-16 h-16 rounded-2xl mb-4 object-cover"
+            style={{ boxShadow: '0 8px 24px rgba(1, 3, 196, 0.18)' }}
           />
-          <h1 className="text-[26px] font-bold tracking-tight text-[#1D1D1F] text-center">United Lobby Hub (LHR)</h1>
-          <p className="text-[15px] font-medium text-[#8E8E93] mt-1 text-center">Supervisor Operations Console</p>
+          <h1 className="font-display text-[26px] font-bold tracking-tight text-[#1D1D1F] text-center">
+            United Lobby Hub (LHR)
+          </h1>
+          <p className="text-[15px] font-medium text-[#8E8E93] mt-1 text-center">
+            Supervisor Operations Console
+          </p>
         </div>
 
-        <form onSubmit={submit} className="bg-white rounded-2xl overflow-hidden" style={{ boxShadow: '0 1px 2px rgba(0,0,0,0.04)' }}>
-          <div className="px-4 py-3">
+        <form
+          onSubmit={submit}
+          className="bg-white rounded-2xl overflow-hidden border border-black/[0.04] focus-within:ring-2 focus-within:ring-[#007AFF]/20 transition-shadow"
+          style={{ boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)' }}
+        >
+          <div className="px-4 py-3.5 min-h-[48px] flex items-center">
             <input
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username"
+              placeholder="Supervisor username"
               className="w-full bg-transparent outline-none text-[17px] text-[#1D1D1F] placeholder:text-[#8E8E93]"
               autoComplete="username"
               required
@@ -60,14 +69,20 @@ export default function Login({ onLogin }) {
         </form>
 
         {error && (
-          <div className="mt-3 text-[14px] text-[#FF3B30] text-center">{error}</div>
+          <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-[#FF3B30]/10 text-[14px] font-medium text-[#FF3B30] text-center">
+            {error}
+          </div>
         )}
 
         <button
           onClick={submit}
           disabled={loading}
-          className="w-full mt-4 rounded-xl py-3.5 text-[17px] font-semibold text-white disabled:opacity-50 active:opacity-80 transition"
-          style={{ background: '#007AFF' }}
+          className="w-full mt-4 min-h-[48px] rounded-2xl py-3.5 text-[17px] font-semibold text-white disabled:opacity-50 active:scale-[0.98] transition-all duration-150"
+          style={{
+            background: '#007AFF',
+            boxShadow:
+              '0 6px 20px rgba(0, 122, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3)',
+          }}
         >
           {loading ? 'Signing in…' : 'Sign In'}
         </button>
