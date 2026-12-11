@@ -258,33 +258,6 @@ function EmployeeRow({
           </div>
         </div>
 
-        <GlassMenu>
-          <GlassMenuTrigger
-            aria-label="More options"
-            className="w-10 h-10 px-0 text-[#8E8E93]"
-          >
-            <MoreHorizontal size={18} />
-          </GlassMenuTrigger>
-          <GlassMenuContent align="end">
-            {state === 'WORKING' && (
-              <>
-                <GlassMenuItem onSelect={() => onAction(emp, 'logout')}>
-                  Log Out
-                </GlassMenuItem>
-                <GlassMenuItem destructive onSelect={() => onOpenEarlyLeave(emp)}>
-                  Record Early Leave
-                </GlassMenuItem>
-                <GlassMenuItem onSelect={() => onAction(emp, 'login_undo')}>
-                  Undo Login
-                </GlassMenuItem>
-                <GlassMenuSeparator />
-              </>
-            )}
-            <GlassMenuItem onSelect={() => onOpenTimeline(emp)}>
-              View Event History
-            </GlassMenuItem>
-          </GlassMenuContent>
-        </GlassMenu>
       </div>
 
       {/* Current State indicator */}
@@ -2019,6 +1992,7 @@ function SettingsTab({ user, onLogout, refreshArea }) {
         <div className="px-4 py-3.5 flex items-center justify-between">
           <span className="text-[16px] text-black">Haptic Feedback</span>
           <Switch
+            label=""
             size="sm"
             checked={hap}
             onChange={(val) => {
@@ -2031,6 +2005,7 @@ function SettingsTab({ user, onLogout, refreshArea }) {
         <div className="px-4 py-3.5 flex items-center justify-between">
           <span className="text-[16px] text-black">Sound Effects</span>
           <Switch
+            label=""
             size="sm"
             checked={snd}
             onChange={(val) => {
@@ -2054,6 +2029,7 @@ function SettingsTab({ user, onLogout, refreshArea }) {
             </div>
           </div>
           <Switch
+            label=""
             size="sm"
             checked={typeof Notification !== 'undefined' && Notification.permission === 'granted'}
             disabled={typeof Notification === 'undefined' || Notification.permission === 'denied'}
