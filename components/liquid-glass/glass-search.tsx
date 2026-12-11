@@ -547,6 +547,7 @@ export function GlassSearch({
         data-glass-host=""
         data-state={open ? 'open' : 'closed'}
         onPointerDown={onPointerDown}
+        style={{ borderRadius: 9999, overflow: 'hidden' }}
         className={`group/glass absolute inset-x-0 top-0 h-12 cursor-text rounded-full text-[16px] ${fallback[material]}`}
       >
         {/* The glass layer must be the host's first child. It is shaded for the field's height, however far it has opened. */}
