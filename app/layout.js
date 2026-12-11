@@ -1,4 +1,38 @@
 import './globals.css';
+import localFont from 'next/font/local';
+
+const sfProDisplay = localFont({
+  src: [
+    { path: './fonts/SF-Pro-Display-Regular.otf', weight: '400', style: 'normal' },
+    { path: './fonts/SF-Pro-Display-Medium.otf', weight: '500', style: 'normal' },
+    { path: './fonts/SF-Pro-Display-Semibold.otf', weight: '600', style: 'normal' },
+    { path: './fonts/SF-Pro-Display-Bold.otf', weight: '700', style: 'normal' },
+  ],
+  variable: '--font-sf-display',
+  display: 'swap',
+});
+
+const sfProText = localFont({
+  src: [
+    { path: './fonts/SF-Pro-Text-Regular.otf', weight: '400', style: 'normal' },
+    { path: './fonts/SF-Pro-Text-Medium.otf', weight: '500', style: 'normal' },
+    { path: './fonts/SF-Pro-Text-Semibold.otf', weight: '600', style: 'normal' },
+    { path: './fonts/SF-Pro-Text-Bold.otf', weight: '700', style: 'normal' },
+  ],
+  variable: '--font-sf-text',
+  display: 'swap',
+});
+
+const sfProRounded = localFont({
+  src: [
+    { path: './fonts/SF-Pro-Rounded-Regular.otf', weight: '400', style: 'normal' },
+    { path: './fonts/SF-Pro-Rounded-Medium.otf', weight: '500', style: 'normal' },
+    { path: './fonts/SF-Pro-Rounded-Semibold.otf', weight: '600', style: 'normal' },
+    { path: './fonts/SF-Pro-Rounded-Bold.otf', weight: '700', style: 'normal' },
+  ],
+  variable: '--font-sf-rounded',
+  display: 'swap',
+});
 
 export const metadata = {
   title: 'United Lobby Hub (LHR)',
@@ -34,7 +68,10 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${sfProDisplay.variable} ${sfProText.variable} ${sfProRounded.variable}`}
+    >
       <head>
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />

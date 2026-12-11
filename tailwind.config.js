@@ -17,6 +17,11 @@ module.exports = {
         }
       },
       extend: {
+        fontFamily: {
+          sans: ['var(--font-sf-text)', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          display: ['var(--font-sf-display)', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          rounded: ['var(--font-sf-rounded)', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        },
         colors: {
           border: 'hsl(var(--border))',
           input: 'hsl(var(--input))',
