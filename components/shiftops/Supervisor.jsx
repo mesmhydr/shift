@@ -6,6 +6,16 @@ import { saveAs } from 'file-saver';
 import { todayStr } from '@/lib/date';
 import { api } from '@/lib/shiftops-client';
 import { fx, getHaptics, setHaptics, getSounds, setSounds } from '@/lib/shiftops-fx';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { GlassSearch } from '@/components/liquid-glass/glass-search';
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuItem,
+  GlassMenuSeparator,
+  GlassMenuTrigger,
+} from '@/components/liquid-glass/glass-menu';
+import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 import {
   Clock3,
   CalendarDays,
@@ -89,6 +99,7 @@ function EmployeeRow({
   onOpenLesson,
   onOpenEarlyLeave,
   onOpenMore,
+  onOpenTimeline,
 }) {
   const { state, currentSessionStart, currentExpectedDurationMin, totals } = emp;
 
@@ -208,12 +219,33 @@ function EmployeeRow({
           </div>
         </div>
 
-        <button
-          onClick={() => onOpenMore(emp)}
-          className="p-1 text-[#8E8E93] active:opacity-50 text-[18px] font-bold tracking-widest leading-none"
-        >
-          •••
-        </button>
+        <GlassMenu>
+          <GlassMenuTrigger
+            aria-label="More options"
+            className="w-9 h-8 px-0 text-[#8E8E93]"
+          >
+            <MoreHorizontal size={16} />
+          </GlassMenuTrigger>
+          <GlassMenuContent align="end">
+            {state === 'WORKING' && (
+              <>
+                <GlassMenuItem onSelect={() => onAction(emp, 'logout')}>
+                  Log Out
+                </GlassMenuItem>
+                <GlassMenuItem destructive onSelect={() => onOpenEarlyLeave(emp)}>
+                  Record Early Leave
+                </GlassMenuItem>
+                <GlassMenuItem onSelect={() => onAction(emp, 'login_undo')}>
+                  Undo Login
+                </GlassMenuItem>
+                <GlassMenuSeparator />
+              </>
+            )}
+            <GlassMenuItem onSelect={() => onOpenTimeline(emp)}>
+              View Event History
+            </GlassMenuItem>
+          </GlassMenuContent>
+        </GlassMenu>
       </div>
 
       {/* Current State indicator */}
@@ -233,36 +265,24 @@ function EmployeeRow({
         )}
 
         {state === 'WORKING' && (
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => onAction(emp, 'lunch_start')}
-              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
-            >
+          <GlassButtonGroup aria-label="Employee actions" className="w-full [&_[role=button]]:flex-1">
+            <GlassButtonGroupItem onClick={() => onAction(emp, 'lunch_start')}>
               <Utensils size={15} strokeWidth={2} />
               <span>Lunch</span>
-            </button>
-            <button
-              onClick={() => onAction(emp, 'tea_start')}
-              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
-            >
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem onClick={() => onAction(emp, 'tea_start')}>
               <Coffee size={15} strokeWidth={2} />
               <span>Tea</span>
-            </button>
-            <button
-              onClick={() => onOpenLesson(emp)}
-              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
-            >
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem onClick={() => onOpenLesson(emp)}>
               <BookOpen size={15} strokeWidth={2} />
               <span>Lesson</span>
-            </button>
-            <button
-              onClick={() => onOpenMore(emp)}
-              className="flex-1 py-2 px-2 bg-[#F2F2F7] text-[#1D1D1F] rounded-full text-[13px] font-medium flex items-center justify-center gap-1.5 active:bg-[#E5E5EA] transition-colors"
-            >
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem onClick={() => onOpenMore(emp)}>
               <MoreHorizontal size={15} strokeWidth={2} />
               <span>More</span>
-            </button>
-          </div>
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
         )}
 
         {(state === 'LUNCH' || state === 'TEA' || state === 'LESSON') && (
@@ -553,42 +573,48 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
         )}
       </div>
 
-      {/* iOS Search Field */}
+      {/* Liquid Glass Search Field */}
       <div className="px-4 mt-3">
-        <div className="h-[36px] bg-[#767680]/12 rounded-[10px] px-2.5 flex items-center gap-2">
-          <Search size={16} className="text-[#8E8E93]" />
-          <input
-            type="text"
-            placeholder="Search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="flex-1 bg-transparent text-[15px] outline-none text-black placeholder:text-[#8E8E93]"
-          />
-        </div>
+        <GlassSearch
+          label="Search employees"
+          placeholder="Search"
+          layers={[
+            {
+              value: 'employees',
+              label: 'Employees',
+              icon: <Search size={16} />,
+              items: (data?.employees || []).map((emp) => ({
+                value: emp.id || emp.username || emp.name,
+                label: emp.name,
+                description: emp.username ? `@${emp.username}` : undefined,
+                keywords: [emp.username, emp.currentStatus].filter(Boolean),
+              })),
+            },
+          ]}
+          onAction={(item) => {
+            fx.tap();
+            setSearchQuery(item.label);
+          }}
+        />
 
-        {/* Native iOS Segmented Control */}
-        <div className="mt-3 bg-[#767680]/12 p-[2px] rounded-[9px] flex">
-          {[
-            { id: 'ALL', label: 'All' },
-            { id: 'WORKING', label: 'Working' },
-            { id: 'AWAY', label: 'Away' },
-            { id: 'OUT', label: 'Completed' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                fx.tap();
-                setFilterState(tab.id);
-              }}
-              className={`flex-1 py-1 text-center text-[13px] rounded-[7px] transition-all ${
-                filterState === tab.id
-                  ? 'bg-white text-black font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.08)]'
-                  : 'text-[#000000]/70 font-medium active:text-black'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Liquid Glass Segmented Control */}
+        <div className="mt-3">
+          <GlassTabs
+            aria-label="Employee status filter"
+            value={filterState}
+            onValueChange={(next) => {
+              fx.tap();
+              setFilterState(next);
+            }}
+            size="sm"
+            className="w-full [&_[role=radio]]:flex-1"
+            options={[
+              { value: 'ALL', label: 'All' },
+              { value: 'WORKING', label: 'Working' },
+              { value: 'AWAY', label: 'Away' },
+              { value: 'OUT', label: 'Completed' },
+            ]}
+          />
         </div>
       </div>
 
@@ -618,6 +644,7 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
             onOpenLesson={(e) => setActiveLessonEmp(e)}
             onOpenEarlyLeave={(e) => setActiveEarlyLeaveEmp(e)}
             onOpenMore={(e) => setActiveMoreEmp(e)}
+            onOpenTimeline={(e) => setActiveTimelineEmp(e)}
           />
         ))}
       </div>
@@ -1867,58 +1894,30 @@ export default function Supervisor({ user, onLogout }) {
 
         {/* LIQUID GLASS FLOATING NAVIGATION DOCK */}
         <nav
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[408px] z-40 p-1.5 flex justify-around items-center select-none"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[408px] z-40 select-none"
           style={{
             bottom: 'max(env(safe-area-inset-bottom, 16px), 16px)',
-            background: 'rgba(255, 255, 255, 0.68)',
-            backdropFilter: 'blur(32px) saturate(200%)',
-            WebkitBackdropFilter: 'blur(32px) saturate(200%)',
-            borderRadius: '28px',
-            border: '1px solid rgba(255, 255, 255, 0.8)',
-            boxShadow:
-              '0 20px 45px -12px rgba(0, 0, 0, 0.14), 0 8px 18px -4px rgba(0, 0, 0, 0.08), inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.95), inset 0 -1.5px 1.5px 0 rgba(255, 255, 255, 0.35)',
           }}
         >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  fx.tap();
-                  setTab(item.id);
-                }}
-                className={`flex-1 py-1.5 px-1 flex flex-col items-center justify-center select-none transition-all duration-200 relative rounded-[22px] ${
-                  active ? 'text-[#007AFF]' : 'text-[#8E8E93] hover:text-[#555]'
-                }`}
-                style={
-                  active
-                    ? {
-                        background:
-                          'linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(235, 244, 255, 0.85) 100%)',
-                        border: '1px solid rgba(255, 255, 255, 0.95)',
-                        boxShadow:
-                          '0 6px 16px -2px rgba(0, 122, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.06), inset 0 1.5px 1px 0 #ffffff, inset 0 -1px 1px 0 rgba(0, 122, 255, 0.12)',
-                      }
-                    : {
-                        border: '1px solid transparent',
-                      }
-                }
-              >
-                <div className="flex items-center justify-center">
-                  <Icon size={26} strokeWidth={1.9} />
-                </div>
-                <span
-                  className={`text-[11px] tracking-tight mt-0.5 transition-colors duration-200 ${
-                    active ? 'font-semibold text-[#007AFF]' : 'font-medium text-[#8E8E93]'
-                  }`}
-                >
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
+          <GlassTabs
+            aria-label="Primary navigation"
+            value={tab}
+            onValueChange={(next) => {
+              fx.tap();
+              setTab(next);
+            }}
+            size="lg"
+            className="w-full bg-white/70 backdrop-blur-2xl shadow-[0_20px_45px_-12px_rgba(0,0,0,0.14),0_8px_18px_-4px_rgba(0,0,0,0.08)] border border-white/80 p-1.5 [&_[role=radio]]:flex-1 [&_[role=radio]]:flex-col [&_[role=radio]]:h-14 [&_[role=radio]]:gap-0.5 [&_[role=radio]]:text-[11px]"
+            highlightClassName="bg-white shadow-sm"
+            options={navItems.map((item) => {
+              const Icon = item.icon;
+              return {
+                value: item.id,
+                label: item.label,
+                icon: <Icon size={22} strokeWidth={1.9} />,
+              };
+            })}
+          />
         </nav>
       </div>
     </div>
