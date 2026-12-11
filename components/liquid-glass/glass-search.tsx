@@ -206,7 +206,7 @@ const fallback: Record<GlassMaterial, string> = {
 
 const svg = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
 const Lens = () => (
-  <svg {...svg} className="size-[18px] shrink-0 opacity-60">
+  <svg {...svg} width={18} height={18} className="w-[18px] h-[18px] shrink-0 opacity-60">
     <circle cx="11" cy="11" r="7" />
     <path d="m20 20-3.5-3.5" />
   </svg>
