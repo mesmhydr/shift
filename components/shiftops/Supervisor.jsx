@@ -16,6 +16,7 @@ import {
   GlassMenuTrigger,
 } from '@/components/liquid-glass/glass-menu';
 import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
+import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
 import {
   Clock3,
   CalendarDays,
@@ -256,12 +257,15 @@ function EmployeeRow({
       {/* Action Buttons */}
       <div className="mt-3">
         {state === 'NOT_LOGGED_IN' && (
-          <button
-            onClick={() => onAction(emp, 'login')}
-            className="w-full py-2.5 bg-[#007AFF] text-white rounded-[12px] text-[15px] font-semibold active:opacity-80 transition-opacity"
+          <GlassActionButton
+            material="tinted"
+            className="w-full bg-[#007AFF] text-white"
+            pendingLabel="Logging In"
+            successLabel="Logged In"
+            onAction={() => onAction(emp, 'login')}
           >
             Log In
-          </button>
+          </GlassActionButton>
         )}
 
         {state === 'WORKING' && (
