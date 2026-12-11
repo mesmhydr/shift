@@ -820,7 +820,7 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
           label="Search employees"
           placeholder="Search"
           material="tinted"
-          className="w-full"
+          className="w-full rounded-[24px] bg-white/90 backdrop-blur-xl shadow-[0_2px_12px_rgba(0,0,0,0.06)]"
           layers={[
             {
               value: 'employees',
