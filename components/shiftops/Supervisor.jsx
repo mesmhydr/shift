@@ -272,19 +272,12 @@ function EmployeeRow({
         )}
 
         {state === 'NOT_LOGGED_IN' && confirmingLogin && (
-          <GlassSlideToConfirm
-            size="md"
-            className="w-full"
-            fillClassName="bg-[#007AFF] text-white"
-            pendingLabel="Logging In"
-            successLabel="Logged In"
+          <SlideToConfirmPill
             onConfirm={async () => {
               await onAction(emp, 'login');
               setConfirmingLogin(false);
             }}
-          >
-            Slide to Log In
-          </GlassSlideToConfirm>
+          />
         )}
 
         {state === 'WORKING' && (
@@ -744,6 +737,7 @@ function TodayTab({ currentAreaId, areas, onSwitchArea }) {
         <GlassSearch
           label="Search employees"
           placeholder="Search"
+          material="tinted"
           className="w-full"
           layers={[
             {
