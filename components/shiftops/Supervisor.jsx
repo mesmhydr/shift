@@ -281,7 +281,8 @@ function EmployeeRow({
         )}
 
         {state === 'WORKING' && (
-          <GlassButtonGroup aria-label="Employee actions" className="w-full [&_[role=button]]:flex-1">
+          <div className="transition-all duration-300 ease-out animate-in fade-in zoom-in-95">
+            <GlassButtonGroup aria-label="Employee actions" className="w-full [&_[role=button]]:flex-1">
             <GlassButtonGroupItem onClick={() => onAction(emp, 'lunch_start')}>
               <Utensils size={15} strokeWidth={2} />
               <span>Lunch</span>
@@ -299,6 +300,7 @@ function EmployeeRow({
               <span>More</span>
             </GlassButtonGroupItem>
           </GlassButtonGroup>
+          </div>
         )}
 
         {(state === 'LUNCH' || state === 'TEA' || state === 'LESSON') && (
@@ -420,8 +422,8 @@ function SlideToConfirmPill({ onConfirm }) {
         className="absolute inset-y-0 left-0 bg-[#007AFF] rounded-full"
         style={{ width: '0px' }}
       />
-      <span className="relative z-10 text-[14px] font-semibold text-[#007AFF] pointer-events-none">
-        {pending ? 'Logging In…' : 'Slide to Log In'}
+      <span className="relative z-10 text-[14px] font-semibold pointer-events-none transition-colors duration-200" style={{ color: pending ? '#FFFFFF' : '#007AFF' }}>
+        {pending ? 'Logged In ✓' : 'Slide to Log In'}
       </span>
       <div
         ref={thumbRef}
